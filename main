@@ -1,0 +1,3992 @@
+package org.example;
+
+import javafx.animation.AnimationTimer;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
+import javafx.util.Duration;
+import javafx.application.Application;
+import javafx.application.Platform;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.geometry.Point2D;
+import javafx.scene.Scene;
+import javafx.scene.Node;
+import javafx.scene.Group;
+import javafx.scene.PerspectiveCamera;
+import javafx.scene.SubScene;
+import javafx.scene.SceneAntialiasing;
+import javafx.scene.AmbientLight;
+import javafx.scene.PointLight;
+import javafx.scene.transform.Rotate;
+import javafx.scene.shape.MeshView;
+import javafx.scene.shape.TriangleMesh;
+import javafx.scene.shape.CullFace;
+import javafx.scene.paint.PhongMaterial;
+import javafx.scene.canvas.Canvas;
+import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.control.*;
+import javafx.scene.effect.Glow;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
+import javafx.scene.image.PixelReader;
+import javafx.scene.image.PixelWriter;
+import javafx.scene.image.WritableImage;
+import javafx.scene.layout.*;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.SVGPath;
+import javafx.scene.text.Font;
+import javafx.scene.text.Text;
+import javafx.scene.text.TextAlignment;
+import javafx.scene.text.TextFlow;
+import javafx.stage.FileChooser;
+import javafx.stage.Stage;
+import javafx.util.StringConverter;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
+import java.util.Properties;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+public class Main extends Application {
+
+    private Stage primaryStage;
+    private String uiFontFamily = "System";
+    private final Random random = new Random();
+
+    private final List<Star> stars = new ArrayList<>();
+    private final List<Meteor> meteors = new ArrayList<>();
+    private final List<Petal> petals = new ArrayList<>();
+
+    private static final double SKY_BOTTOM = 0.63;
+
+    private enum ArmModel {
+        CLASSIC, SLIM
+    }
+
+    private static class Skin {
+        Path file;
+        String name;
+        ArmModel model;
+
+        Skin(Path file, String name, ArmModel model) {
+            this.file = file;
+            this.name = name;
+            this.model = model;
+        }
+    }
+
+    private final List<Skin> skins = new ArrayList<>();
+
+    private Path skinDirectory;
+    private Path activeSkinFile;
+
+    private StackPane skinsOverlay;
+    private VBox skinCards;
+    private TextField skinSearchField;
+    private Label skinCountLabel;
+    private SkinPreview mainSkinPreview;
+    private Label mainSkinPlaceholder;
+
+
+    private StackPane modsOverlay;
+    private VBox modsCards;
+    private TextField modsSearchField;
+    private TextField modsVersionField;
+    private ComboBox<String> modsLoaderSelector;
+    private ComboBox<String> modsSortSelector;
+    private Label modsStatusLabel;
+    private Button modsLoadMoreButton;
+    private int modsOffset;
+    private int modsTotalHits;
+    private boolean modsLoading;
+    private long modsSearchGeneration;
+    private String selectedProjectType = "all";
+    private String selectedProjectLabel = "ALL";
+    private final Map<String, Image> modrinthIconCache = new ConcurrentHashMap<>();
+    private final ExecutorService modrinthExecutor = Executors.newFixedThreadPool(8, runnable -> {
+        Thread thread = new Thread(runnable, "LevarClient-Modrinth");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final HttpClient modrinthHttp = HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(15))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build();
+
+    private record ModrinthProject(
+            String id,
+            String slug,
+            String title,
+            String description,
+            String author,
+            String iconUrl,
+            String projectType,
+            long downloads,
+            List<String> categories
+    ) {
+    }
+
+    private Skin editingSkin;
+    private TextField editingNameField;
+
+
+    private record LauncherProfile(String name, String minecraftVersion, String loader) {
+        @Override
+        public String toString() {
+            return name + "  ·  " + minecraftVersion + "  ·  " + loader;
+        }
+    }
+
+    private void initializeLauncherProfiles() {
+        launcherDataDirectory = Path.of(
+                System.getProperty("user.home"),
+                ".levar-client"
+        );
+        profilesFile = launcherDataDirectory.resolve("profiles.properties");
+
+        try {
+            Files.createDirectories(launcherDataDirectory);
+            if (!Files.exists(profilesFile)) {
+                Files.createFile(profilesFile);
+            }
+            Properties properties = new Properties();
+            try (var input = Files.newInputStream(profilesFile)) {
+                properties.load(input);
+            }
+
+            int count = Integer.parseInt(properties.getProperty("count", "0"));
+            for (int i = 0; i < count; i++) {
+                String prefix = "profile." + i + ".";
+                String name = properties.getProperty(prefix + "name", "").trim();
+                String gameVersion = properties.getProperty(prefix + "version", "").trim();
+                String loader = properties.getProperty(prefix + "loader", "Vanilla").trim();
+                if (!name.isBlank() && !gameVersion.isBlank()) {
+                    launcherProfiles.add(new LauncherProfile(name, gameVersion, loader));
+                }
+            }
+
+            String selectedName = properties.getProperty("selected", "");
+            selectedLauncherProfile = launcherProfiles.stream()
+                    .filter(profile -> profile.name().equals(selectedName))
+                    .findFirst()
+                    .orElse(launcherProfiles.isEmpty() ? null : launcherProfiles.get(0));
+        } catch (Exception exception) {
+            showError("Die Launcher-Profile konnten nicht geladen werden.");
+            exception.printStackTrace();
+        }
+        updateSelectedProfileLabel();
+    }
+
+    private void saveLauncherProfiles() {
+        if (profilesFile == null) return;
+
+        Properties properties = new Properties();
+        properties.setProperty("count", Integer.toString(launcherProfiles.size()));
+        for (int i = 0; i < launcherProfiles.size(); i++) {
+            LauncherProfile profile = launcherProfiles.get(i);
+            String prefix = "profile." + i + ".";
+            properties.setProperty(prefix + "name", profile.name());
+            properties.setProperty(prefix + "version", profile.minecraftVersion());
+            properties.setProperty(prefix + "loader", profile.loader());
+        }
+        properties.setProperty("selected",
+                selectedLauncherProfile == null ? "" : selectedLauncherProfile.name());
+
+        try {
+            Path profileRoot = launcherDataDirectory.resolve("profiles");
+            Files.createDirectories(profileRoot);
+            for (LauncherProfile profile : launcherProfiles) {
+                String safeName = profile.name().replaceAll("[^a-zA-Z0-9._-]", "_");
+                Path profileDirectory = profileRoot.resolve(safeName);
+                Files.createDirectories(profileDirectory);
+                if ("Fabric".equalsIgnoreCase(profile.loader())) {
+                    Files.createDirectories(profileDirectory.resolve("mods"));
+                }
+            }
+        } catch (IOException exception) {
+            showError("Die Profilordner konnten nicht erstellt werden.");
+            exception.printStackTrace();
+        }
+
+        try (var output = Files.newOutputStream(profilesFile)) {
+            properties.store(output, "Levar Client profiles");
+        } catch (IOException exception) {
+            showError("Die Launcher-Profile konnten nicht gespeichert werden.");
+            exception.printStackTrace();
+        }
+    }
+
+    private void updateSelectedProfileLabel() {
+        if (selectedVersion == null) return;
+        if (selectedLauncherProfile == null) {
+            selectedVersion.setText("KEIN PROFIL AUSGEWÄHLT");
+        } else {
+            selectedVersion.setText("LEVAR CLIENT " +
+                    selectedLauncherProfile.minecraftVersion() + " · " +
+                    selectedLauncherProfile.loader().toUpperCase(Locale.ROOT));
+        }
+    }
+
+    private void attachDialogToClient(Dialog<?> dialog) {
+        if (primaryStage != null) {
+            dialog.initOwner(primaryStage);
+            dialog.initModality(javafx.stage.Modality.WINDOW_MODAL);
+        }
+    }
+
+    private void attachAlertToClient(Alert alert) {
+        if (primaryStage != null) {
+            alert.initOwner(primaryStage);
+            alert.initModality(javafx.stage.Modality.WINDOW_MODAL);
+        }
+    }
+
+    private void styleLevarDialog(Dialog<?> dialog) {
+        dialog.getDialogPane().setStyle(
+                "-fx-background-color: linear-gradient(to bottom right, #160923, #28103f 58%, #3b1247);" +
+                        "-fx-border-color: linear-gradient(to right, #a855f7, #ec4899);" +
+                        "-fx-border-width: 1.5px; -fx-padding: 14px;"
+        );
+        dialog.getDialogPane().getStylesheets().clear();
+        dialog.getDialogPane().setStyle(dialog.getDialogPane().getStyle() +
+                "-fx-font-family: '" + uiFontFamily + "';");
+        dialog.getDialogPane().lookupButton(ButtonType.OK);
+        dialog.getDialogPane().getButtonTypes().forEach(type -> {
+            Node buttonNode = dialog.getDialogPane().lookupButton(type);
+            if (buttonNode instanceof Button button) {
+                stylePrimaryButton(button);
+                button.setMinWidth(104);
+                button.setMinHeight(36);
+            }
+        });
+    }
+
+    private void styleLevarAlert(Alert alert) {
+        alert.getDialogPane().setStyle(
+                "-fx-background-color: linear-gradient(to bottom right, #160923, #321044);" +
+                        "-fx-border-color: #d946ef; -fx-border-width: 1.5px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';"
+        );
+        alert.getDialogPane().getButtonTypes().forEach(type -> {
+            Node node = alert.getDialogPane().lookupButton(type);
+            if (node instanceof Button button) {
+                stylePrimaryButton(button);
+                button.setMinWidth(100);
+                button.setMinHeight(34);
+            }
+        });
+    }
+
+
+    private void showAccountDialog() {
+        Dialog<ButtonType> dialog = new Dialog<>();
+        attachDialogToClient(dialog);
+
+        dialog.setTitle("Levar Client – Account");
+        dialog.setHeaderText("MICROSOFT-ACCOUNT VERBINDEN");
+
+        Label explanation = new Label(
+                "Verbinde deinen Microsoft-Account mit Levar Client.\n\n" +
+                        "Die Anmeldung erfolgt sicher über deinen Browser.\n" +
+                        "Dein Microsoft-Passwort wird nicht im Launcher eingegeben."
+        );
+
+        explanation.setWrapText(true);
+        explanation.setMaxWidth(430);
+        explanation.setStyle(
+                "-fx-text-fill: #eadbff; -fx-font-size: 13px;"
+        );
+
+        TextArea status = new TextArea(
+                minecraftAccountAuthenticated
+                        ? "Verbunden als " + authenticatedMinecraftName
+                        : "Noch kein Minecraft-Account verbunden"
+        );
+
+        status.setEditable(false);
+        status.setWrapText(true);
+        status.setPrefRowCount(5);
+        status.setMaxWidth(460);
+        status.setStyle(
+                "-fx-control-inner-background: #1b0b2b;" +
+                        "-fx-text-fill: #d7b4ff;" +
+                        "-fx-font-weight: bold;"
+        );
+
+        status.setStyle(
+                "-fx-text-fill: #d7b4ff; -fx-font-weight: bold;"
+        );
+
+        Button loginButton = new Button(
+                minecraftAccountAuthenticated
+                        ? "Erneut anmelden"
+                        : "Mit Microsoft anmelden"
+        );
+
+        loginButton.setStyle(
+                "-fx-background-color: #9147ff;" +
+                        "-fx-text-fill: white;" +
+                        "-fx-font-weight: bold;" +
+                        "-fx-padding: 10 20 10 20;"
+        );
+
+        loginButton.setOnAction(event -> {
+            loginButton.setDisable(true);
+            loginButton.setText("Anmeldung läuft ...");
+            status.setText("Bitte melde dich im Browser an.");
+
+            MinecraftMicrosoftAuth.login().whenComplete((account, error) -> {
+                Platform.runLater(() -> {
+                    loginButton.setDisable(false);
+
+                    if (error != null) {
+                        Throwable cause = error;
+
+                        while (cause.getCause() != null) {
+                            cause = cause.getCause();
+                        }
+
+                        status.setText("Anmeldung fehlgeschlagen: "
+                                + cause.getMessage());
+
+                        loginButton.setText("Erneut versuchen");
+                        return;
+                    }
+
+                    minecraftAccountAuthenticated = true;
+                    authenticatedMinecraftName = account.name();
+
+                    status.setText(
+                            "Erfolgreich verbunden als "
+                                    + account.name()
+                    );
+
+                    loginButton.setText("Erneut anmelden");
+                });
+            });
+        });
+
+        VBox content = new VBox(
+                14,
+                explanation,
+                status,
+                loginButton
+        );
+
+        content.setPadding(new Insets(12));
+        content.setStyle("-fx-background-color: #1b0b2b;");
+
+        dialog.getDialogPane().setContent(content);
+        dialog.getDialogPane().setPrefWidth(520);
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+
+        dialog.getDialogPane().setStyle(
+                "-fx-background-color: #1b0b2b;" +
+                        "-fx-border-color: #a45bff;"
+        );
+
+        styleLevarDialog(dialog);
+        dialog.showAndWait();
+    }
+
+
+    private void openProfileManager() {
+        Dialog<ButtonType> dialog = new Dialog<>();
+        attachDialogToClient(dialog);
+        dialog.setTitle("Levar Client – Profile");
+        dialog.setHeaderText("DEINE MINECRAFT-PROFILE");
+
+        ListView<LauncherProfile> profileList = new ListView<>();
+        profileList.getItems().setAll(launcherProfiles);
+        profileList.setPrefSize(560, 260);
+        profileList.setStyle(
+                "-fx-control-inner-background: #241033;" +
+                        "-fx-background-color: #241033;" +
+                        "-fx-control-inner-background-alt: #321348;" +
+                        "-fx-text-fill: white; -fx-border-color: #8b45b5;"
+        );
+        if (selectedLauncherProfile != null) {
+            profileList.getSelectionModel().select(
+                    launcherProfiles.indexOf(selectedLauncherProfile));
+        }
+
+        Button createButton = new Button("+ PROFIL ERSTELLEN");
+        stylePrimaryButton(createButton);
+        createButton.setOnAction(event -> {
+            LauncherProfile created = showCreateProfileDialog(dialog.getDialogPane().getScene().getWindow());
+            if (created != null) {
+                launcherProfiles.add(created);
+                profileList.getItems().setAll(launcherProfiles);
+                profileList.getSelectionModel().select(created);
+                selectedLauncherProfile = created;
+                saveLauncherProfiles();
+                updateSelectedProfileLabel();
+            }
+        });
+
+        Button deleteButton = new Button("PROFIL LÖSCHEN");
+        deleteButton.setStyle(modrinthActionStyle());
+        deleteButton.setOnAction(event -> {
+            LauncherProfile selected = profileList.getSelectionModel().getSelectedItem();
+            if (selected == null) return;
+            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                    "Profil '" + selected.name() + "' wirklich löschen?",
+                    ButtonType.CANCEL, ButtonType.OK);
+            attachAlertToClient(confirm);
+            confirm.setHeaderText("PROFIL LÖSCHEN");
+            styleLevarAlert(confirm);
+            confirm.showAndWait().ifPresent(result -> {
+                if (result == ButtonType.OK) {
+                    launcherProfiles.remove(selected);
+                    profileList.getItems().setAll(launcherProfiles);
+                    selectedLauncherProfile = launcherProfiles.isEmpty()
+                            ? null : launcherProfiles.get(0);
+                    if (selectedLauncherProfile != null) {
+                        profileList.getSelectionModel().select(selectedLauncherProfile);
+                    }
+                    saveLauncherProfiles();
+                    updateSelectedProfileLabel();
+                }
+            });
+        });
+
+        HBox actions = new HBox(10, createButton, deleteButton);
+        actions.setAlignment(Pos.CENTER_LEFT);
+        VBox content = new VBox(12,
+                new Label("Wähle ein Profil oder erstelle ein neues."),
+                profileList, actions);
+        content.setPadding(new Insets(12));
+        content.setStyle("-fx-background-color: #1b0b2b;");
+        dialog.getDialogPane().setContent(content);
+        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CLOSE);
+        dialog.getDialogPane().setStyle(
+                "-fx-background-color: #1b0b2b; -fx-border-color: #a45bff;"
+        );
+        styleLevarDialog(dialog);
+
+        ButtonType result = dialog.showAndWait().orElse(ButtonType.CLOSE);
+        if (result == ButtonType.OK) {
+            LauncherProfile selected = profileList.getSelectionModel().getSelectedItem();
+            if (selected != null) {
+                selectedLauncherProfile = selected;
+                saveLauncherProfiles();
+                updateSelectedProfileLabel();
+            }
+        }
+    }
+
+    private LauncherProfile showCreateProfileDialog(javafx.stage.Window owner) {
+        Dialog<LauncherProfile> dialog = new Dialog<>();
+        if (owner != null) {
+            dialog.initOwner(owner);
+            dialog.initModality(javafx.stage.Modality.WINDOW_MODAL);
+        } else {
+            attachDialogToClient(dialog);
+        }
+        dialog.setTitle("Profil erstellen");
+        dialog.setHeaderText("NEUES MINECRAFT-PROFIL");
+
+        TextField nameField = new TextField("Mein Profil");
+        nameField.setPromptText("Profilname");
+        ComboBox<String> versionBox = new ComboBox<>();
+        versionBox.getItems().addAll(
+                "1.21.10", "1.21.8", "1.21.5", "1.21.4", "1.20.6", "1.20.4", "1.20.1"
+        );
+        versionBox.setEditable(true);
+        versionBox.setValue("1.21.10");
+
+        ComboBox<String> loaderBox = new ComboBox<>();
+        loaderBox.getItems().addAll("Vanilla", "Fabric");
+        loaderBox.setValue("Vanilla");
+        nameField.setStyle(modrinthFieldStyle());
+        versionBox.setStyle(modrinthComboStyle());
+        loaderBox.setStyle(modrinthComboStyle());
+
+        GridPane grid = new GridPane();
+        grid.setHgap(12);
+        grid.setVgap(12);
+        grid.setPadding(new Insets(12));
+        grid.add(new Label("Profilname"), 0, 0);
+        grid.add(nameField, 1, 0);
+        grid.add(new Label("Minecraft-Version"), 0, 1);
+        grid.add(versionBox, 1, 1);
+        grid.add(new Label("Installation"), 0, 2);
+        grid.add(loaderBox, 1, 2);
+        grid.setStyle("-fx-background-color: #1b0b2b;");
+
+        dialog.getDialogPane().setContent(grid);
+        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.CANCEL, ButtonType.OK);
+        dialog.getDialogPane().setStyle(
+                "-fx-background-color: #1b0b2b; -fx-border-color: #a45bff;"
+        );
+        styleLevarDialog(dialog);
+        dialog.setResultConverter(button -> {
+            if (button != ButtonType.OK) return null;
+            String name = nameField.getText() == null ? "" : nameField.getText().trim();
+            String versionValue = versionBox.getEditor().getText() == null
+                    ? "" : versionBox.getEditor().getText().trim();
+            if (name.isBlank() || versionValue.isBlank()) return null;
+            return new LauncherProfile(name, versionValue, loaderBox.getValue());
+        });
+
+        var result = dialog.showAndWait().orElse(null);
+        if (result != null && launcherProfiles.stream()
+                .anyMatch(profile -> profile.name().equalsIgnoreCase(result.name()))) {
+            showError("Ein Profil mit diesem Namen existiert bereits.");
+            return null;
+        }
+        return result;
+    }
+
+    private void handlePlayRequest() {
+        if (launcherProfiles.isEmpty() || selectedLauncherProfile == null) {
+            LauncherProfile selected = selectProfileForAction("Minecraft starten");
+            if (selected == null) return;
+        }
+        if (!minecraftAccountAuthenticated) {
+            Alert alert = new Alert(Alert.AlertType.WARNING);
+            attachAlertToClient(alert);
+            alert.setTitle("Minecraft-Account erforderlich");
+            alert.setHeaderText("BITTE ZUERST ANMELDEN");
+            alert.setContentText("Dein Profil ist gespeichert. Zum Spielen musst du dich zuerst mit deinem Microsoft-/Minecraft-Account anmelden. Ohne Anmeldung kann Minecraft nicht gestartet werden.");
+            styleLevarAlert(alert);
+            alert.showAndWait();
+            return;
+        }
+        showError("Der Minecraft-Start ist noch nicht implementiert. Dafür müssen noch Microsoft-Authentifizierung und Versions-Downloader angebunden werden.");
+    }
+
+    private void initializeSkinStorage() {
+        skinDirectory = Path.of(
+                System.getProperty("user.home"),
+                ".levar-client",
+                "skins"
+        );
+
+        try {
+            Files.createDirectories(skinDirectory);
+        } catch (IOException e) {
+            showError("Der Skin-Ordner konnte nicht erstellt werden.");
+            e.printStackTrace();
+        }
+
+        loadSkins();
+    }
+
+    private void loadSkins() {
+        skins.clear();
+
+        if (skinDirectory == null || !Files.exists(skinDirectory)) {
+            return;
+        }
+
+        try (var files = Files.list(skinDirectory)) {
+            files.filter(path ->
+                    path.toString().toLowerCase().endsWith(".png")
+            ).forEach(path -> {
+                String filename = path.getFileName().toString();
+                String baseName = filename.substring(
+                        0, filename.length() - 4
+                );
+
+                String name = baseName;
+                ArmModel model = ArmModel.CLASSIC;
+
+                Path nameFile = skinDirectory.resolve(baseName + ".name");
+                Path modelFile = skinDirectory.resolve(baseName + ".model");
+
+                try {
+                    if (Files.exists(nameFile)) {
+                        name = Files.readString(nameFile).trim();
+                    }
+
+                    if (Files.exists(modelFile)) {
+                        model = "SLIM".equalsIgnoreCase(
+                                Files.readString(modelFile).trim()
+                        ) ? ArmModel.SLIM : ArmModel.CLASSIC;
+                    }
+                } catch (IOException e) {
+                    e.printStackTrace();
+                }
+
+                skins.add(new Skin(path, name, model));
+            });
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+
+        skins.sort((a, b) ->
+                a.name.compareToIgnoreCase(b.name)
+        );
+
+        Path activeFile = skinDirectory.resolve("active.txt");
+
+        try {
+            if (Files.exists(activeFile)) {
+                String filename = Files.readString(activeFile).trim();
+                activeSkinFile = skinDirectory.resolve(filename);
+
+                if (!Files.exists(activeSkinFile)) {
+                    activeSkinFile = null;
+                }
+            }
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+
+        updateMainSkinPreview();
+    }
+
+    private void saveSkinMetadata(Skin skin) {
+        String filename = skin.file.getFileName().toString();
+        String baseName = filename.substring(
+                0, filename.length() - 4
+        );
+
+        try {
+            Files.writeString(
+                    skinDirectory.resolve(baseName + ".name"),
+                    skin.name
+            );
+
+            Files.writeString(
+                    skinDirectory.resolve(baseName + ".model"),
+                    skin.model.name()
+            );
+        } catch (IOException e) {
+            showError("Die Skin-Einstellungen konnten nicht gespeichert werden.");
+            e.printStackTrace();
+        }
+    }
+
+    private void importSkin() {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Skin auswählen");
+        chooser.getExtensionFilters().add(
+                new FileChooser.ExtensionFilter(
+                        "Minecraft Skin PNG", "*.png"
+                )
+        );
+
+        File selected = chooser.showOpenDialog(
+                skinsOverlay.getScene().getWindow()
+        );
+
+        if (selected == null) return;
+
+        Image image = new Image(selected.toURI().toString());
+
+        if (image.isError() ||
+                !((image.getWidth() == 64 && image.getHeight() == 64) ||
+                        (image.getWidth() == 64 && image.getHeight() == 32))) {
+
+            showError(
+                    "Ungültiger Skin!\n\n" +
+                            "Bitte verwende eine Minecraft-Skin-PNG mit 64 x 64 " +
+                            "oder 64 x 32 Pixeln."
+            );
+            return;
+        }
+
+        String originalName = selected.getName();
+        String baseName = originalName.substring(
+                0, originalName.length() - 4
+        );
+
+        String safeName = baseName.replaceAll(
+                "[^a-zA-Z0-9._-]", "_"
+        );
+
+        String uniqueName = safeName;
+        int number = 1;
+
+        while (Files.exists(
+                skinDirectory.resolve(uniqueName + ".png")
+        )) {
+            uniqueName = safeName + "_" + number;
+            number++;
+        }
+
+        Path destination = skinDirectory.resolve(
+                uniqueName + ".png"
+        );
+
+        try {
+            Files.copy(
+                    selected.toPath(),
+                    destination,
+                    StandardCopyOption.REPLACE_EXISTING
+            );
+
+            Skin skin = new Skin(
+                    destination,
+                    baseName,
+                    ArmModel.CLASSIC
+            );
+
+            skins.add(skin);
+            saveSkinMetadata(skin);
+            refreshSkinList();
+
+        } catch (IOException e) {
+            showError("Der Skin konnte nicht importiert werden.");
+            e.printStackTrace();
+        }
+    }
+
+    private void renameSkin(Skin skin) {
+        editingSkin = skin;
+        refreshSkinList();
+    }
+
+    private void saveInlineSkinName(Skin skin, TextField field) {
+        String cleaned = field.getText().trim();
+
+        if (!cleaned.isEmpty()) {
+            skin.name = cleaned;
+            saveSkinMetadata(skin);
+        }
+
+        editingSkin = null;
+        editingNameField = null;
+        refreshSkinList();
+    }
+
+    private void changeSkinModel(Skin skin, ArmModel model) {
+        skin.model = model;
+        saveSkinMetadata(skin);
+        refreshSkinList();
+        updateMainSkinPreview();
+    }
+
+    private void equipSkin(Skin skin) {
+        activeSkinFile = skin.file;
+
+        try {
+            Files.writeString(
+                    skinDirectory.resolve("active.txt"),
+                    skin.file.getFileName().toString()
+            );
+        } catch (IOException e) {
+            showError("Der aktive Skin konnte nicht gespeichert werden.");
+            e.printStackTrace();
+        }
+
+        updateMainSkinPreview();
+        refreshSkinList();
+    }
+
+    private void deleteSkin(Skin skin) {
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
+        attachAlertToClient(alert);
+        alert.setTitle("Skin löschen");
+        alert.setHeaderText("Möchtest du diesen Skin wirklich löschen?");
+        alert.setContentText(skin.name);
+        styleLevarAlert(alert);
+
+        alert.showAndWait().ifPresent(result -> {
+            if (result != ButtonType.OK) return;
+
+            try {
+                Files.deleteIfExists(skin.file);
+
+                String filename = skin.file.getFileName().toString();
+                String baseName = filename.substring(
+                        0, filename.length() - 4
+                );
+
+                Files.deleteIfExists(
+                        skinDirectory.resolve(baseName + ".name")
+                );
+
+                Files.deleteIfExists(
+                        skinDirectory.resolve(baseName + ".model")
+                );
+
+                if (activeSkinFile != null &&
+                        activeSkinFile.equals(skin.file)) {
+
+                    activeSkinFile = null;
+
+                    Files.deleteIfExists(
+                            skinDirectory.resolve("active.txt")
+                    );
+                }
+
+                skins.remove(skin);
+                updateMainSkinPreview();
+                refreshSkinList();
+
+            } catch (IOException e) {
+                showError("Der Skin konnte nicht gelöscht werden.");
+                e.printStackTrace();
+            }
+        });
+    }
+
+    private Skin getActiveSkin() {
+        if (activeSkinFile == null) return null;
+
+        for (Skin skin : skins) {
+            if (skin.file.equals(activeSkinFile)) {
+                return skin;
+            }
+        }
+
+        return null;
+    }
+
+    private SkinPreview createSkinCanvas(double width, double height) {
+        return new SkinPreview(width, height);
+    }
+
+    private void updateMainSkinPreview() {
+        if (mainSkinPreview == null) return;
+
+        Skin active = getActiveSkin();
+
+        if (active == null) {
+            mainSkinPreview.setVisible(false);
+            if (mainSkinPlaceholder != null) {
+                mainSkinPlaceholder.setVisible(true);
+            }
+            return;
+        }
+
+        drawSkin(mainSkinPreview, active, -12);
+        mainSkinPreview.setVisible(true);
+
+        if (mainSkinPlaceholder != null) {
+            mainSkinPlaceholder.setVisible(false);
+        }
+    }
+
+    private void drawSkin(SkinPreview preview, Skin skin) {
+        drawSkin(preview, skin, -12);
+    }
+
+    private void drawSkin(SkinPreview preview, Skin skin, double rotation) {
+        preview.setSkin(skin, rotation);
+    }
+
+    private record SkinFace(int x, int y, int width, int height) {
+    }
+
+    private record SkinUv(SkinFace top, SkinFace bottom, SkinFace right,
+                          SkinFace front, SkinFace left, SkinFace back) {
+    }
+
+    private MeshView createTexturedPart(Image skinImage, SkinUv uv,
+                                        double width, double height, double depth,
+                                        double x, double y, double z,
+                                        double inflate) {
+        double w = width + inflate * 2.0;
+        double h = height + inflate * 2.0;
+        double d = depth + inflate * 2.0;
+        float hw = (float) (w / 2.0);
+        float hh = (float) (h / 2.0);
+        float hd = (float) (d / 2.0);
+
+        TriangleMesh mesh = new TriangleMesh();
+        float textureScale = 8.0f;
+        float imageWidth = (float) skinImage.getWidth() / textureScale;
+        float imageHeight = (float) skinImage.getHeight() / textureScale;
+        float epsilonU = 0.0001f;
+        float epsilonV = 0.0001f;
+
+        float[][] vertices = new float[][] {
+                {-hw, -hh, -hd}, {hw, -hh, -hd}, {hw, hh, -hd}, {-hw, hh, -hd},
+                {hw, -hh, hd}, {-hw, -hh, hd}, {-hw, hh, hd}, {hw, hh, hd},
+                {-hw, -hh, hd}, {-hw, -hh, -hd}, {-hw, hh, -hd}, {-hw, hh, hd},
+                {hw, -hh, -hd}, {hw, -hh, hd}, {hw, hh, hd}, {hw, hh, -hd},
+                {-hw, -hh, hd}, {-hw, -hh, -hd}, {hw, -hh, -hd}, {hw, -hh, hd},
+                {-hw, hh, -hd}, {-hw, hh, hd}, {hw, hh, hd}, {hw, hh, -hd}
+        };
+
+        SkinFace[] faces = {uv.front(), uv.back(), uv.left(), uv.right(), uv.top(), uv.bottom()};
+        for (float[] vertex : vertices) {
+            mesh.getPoints().addAll(vertex[0], vertex[1], vertex[2]);
+        }
+
+        for (SkinFace face : faces) {
+            float u0 = face.x() / imageWidth + epsilonU;
+            float v0 = face.y() / imageHeight + epsilonV;
+            float u1 = (face.x() + face.width()) / imageWidth - epsilonU;
+            float v1 = (face.y() + face.height()) / imageHeight - epsilonV;
+            mesh.getTexCoords().addAll(u0, v0, u1, v0, u1, v1, u0, v1);
+        }
+
+        for (int faceIndex = 0; faceIndex < 6; faceIndex++) {
+            int point = faceIndex * 4;
+            int tex = faceIndex * 4;
+            mesh.getFaces().addAll(
+                    point, tex, point + 1, tex + 1, point + 2, tex + 2,
+                    point, tex, point + 2, tex + 2, point + 3, tex + 3
+            );
+        }
+
+        MeshView view = new MeshView(mesh);
+        view.setCullFace(CullFace.NONE);
+        PhongMaterial material = new PhongMaterial(Color.WHITE);
+        material.setDiffuseMap(skinImage);
+        material.setSpecularColor(Color.color(0.025, 0.025, 0.025));
+        view.setMaterial(material);
+        view.setTranslateX(x);
+        view.setTranslateY(y);
+        view.setTranslateZ(z);
+        return view;
+    }
+
+    private Image createPixelSharpTexture(Image source) {
+        PixelReader reader = source.getPixelReader();
+        if (reader == null) {
+            return source;
+        }
+
+        int sourceWidth = (int) source.getWidth();
+        int sourceHeight = (int) source.getHeight();
+        int scale = 8;
+        WritableImage enlarged = new WritableImage(sourceWidth * scale, sourceHeight * scale);
+        PixelWriter writer = enlarged.getPixelWriter();
+
+        for (int y = 0; y < sourceHeight; y++) {
+            for (int x = 0; x < sourceWidth; x++) {
+                int argb = reader.getArgb(x, y);
+                int targetX = x * scale;
+                int targetY = y * scale;
+
+                for (int offsetY = 0; offsetY < scale; offsetY++) {
+                    for (int offsetX = 0; offsetX < scale; offsetX++) {
+                        writer.setArgb(targetX + offsetX, targetY + offsetY, argb);
+                    }
+                }
+            }
+        }
+
+        return enlarged;
+    }
+
+    private SkinFace face(int x, int y, int width, int height) {
+        return new SkinFace(x, y, width, height);
+    }
+
+    private SkinUv headUv(boolean overlay) {
+        int x = overlay ? 32 : 0;
+        return new SkinUv(
+                face(x + 8, 0, 8, 8), face(x + 16, 0, 8, 8),
+                face(x, 8, 8, 8), face(x + 8, 8, 8, 8),
+                face(x + 16, 8, 8, 8), face(x + 24, 8, 8, 8)
+        );
+    }
+
+    private SkinUv bodyUv(boolean overlay) {
+        int y = overlay ? 32 : 16;
+        return new SkinUv(
+                face(20, y, 8, 4), face(28, y, 8, 4),
+                face(16, y + 4, 4, 12), face(20, y + 4, 8, 12),
+                face(28, y + 4, 4, 12), face(32, y + 4, 8, 12)
+        );
+    }
+
+    private SkinUv rightArmUv(boolean overlay, boolean slim) {
+        int y = overlay ? 32 : 16;
+        int frontX = 44;
+        int rightX = 40;
+        int leftX = slim ? 47 : 48;
+        int backX = slim ? 51 : 52;
+        int topX = 44;
+        int bottomX = slim ? 47 : 48;
+        int faceWidth = slim ? 3 : 4;
+        return new SkinUv(
+                face(topX, y, faceWidth, 4), face(bottomX, y, faceWidth, 4),
+                face(rightX, y + 4, 4, 12), face(frontX, y + 4, faceWidth, 12),
+                face(leftX, y + 4, 4, 12), face(backX, y + 4, faceWidth, 12)
+        );
+    }
+
+    private SkinUv leftArmUv(boolean overlay, boolean slim) {
+        int offset = overlay ? 16 : 0;
+        int faceWidth = slim ? 3 : 4;
+        int topX = 36 + offset;
+        int bottomX = (slim ? 39 : 40) + offset;
+        int rightX = 32 + offset;
+        int frontX = 36 + offset;
+        int leftX = (slim ? 39 : 40) + offset;
+        int backX = (slim ? 43 : 44) + offset;
+        return new SkinUv(
+                face(topX, 48, faceWidth, 4), face(bottomX, 48, faceWidth, 4),
+                face(rightX, 52, 4, 12), face(frontX, 52, faceWidth, 12),
+                face(leftX, 52, 4, 12), face(backX, 52, faceWidth, 12)
+        );
+    }
+
+    private SkinUv rightLegUv(boolean overlay) {
+        int y = overlay ? 32 : 16;
+        return new SkinUv(
+                face(4, y, 4, 4), face(8, y, 4, 4),
+                face(0, y + 4, 4, 12), face(4, y + 4, 4, 12),
+                face(8, y + 4, 4, 12), face(12, y + 4, 4, 12)
+        );
+    }
+
+    private SkinUv leftLegUv(boolean overlay) {
+        int x = overlay ? 4 : 20;
+        return new SkinUv(
+                face(x, 48, 4, 4), face(x + 4, 48, 4, 4),
+                face(x - 4, 52, 4, 12), face(x, 52, 4, 12),
+                face(x + 4, 52, 4, 12), face(x + 8, 52, 4, 12)
+        );
+    }
+
+    private class SkinPreview extends StackPane {
+        private final Group playerRoot = new Group();
+        private final Group rotationRoot = new Group();
+        private final Rotate playerRotation = new Rotate(-12, Rotate.Y_AXIS);
+        private final SubScene subScene;
+        private final double previewWidth;
+        private final double previewHeight;
+        private final Timeline idleAnimation = new Timeline();
+        private MeshView animatedHead;
+        private MeshView animatedRightArm;
+        private MeshView animatedLeftArm;
+
+        SkinPreview(double width, double height) {
+            previewWidth = width;
+            previewHeight = height;
+            setPrefSize(width, height);
+            setMinSize(width, height);
+            setMaxSize(width, height);
+            setAlignment(Pos.CENTER);
+
+            rotationRoot.getChildren().add(playerRoot);
+            rotationRoot.getTransforms().add(playerRotation);
+            rotationRoot.setScaleX(0.88);
+
+            AmbientLight ambient = new AmbientLight(Color.color(0.78, 0.78, 0.84));
+            PointLight keyLight = new PointLight(Color.WHITE);
+            keyLight.setTranslateX(-130);
+            keyLight.setTranslateY(-190);
+            keyLight.setTranslateZ(-210);
+            PointLight fillLight = new PointLight(Color.color(0.62, 0.58, 0.78));
+            fillLight.setTranslateX(130);
+            fillLight.setTranslateY(30);
+            fillLight.setTranslateZ(-100);
+
+            Group world = new Group(rotationRoot, ambient, keyLight, fillLight);
+            subScene = new SubScene(world, width, height, true, SceneAntialiasing.DISABLED);
+            subScene.setFill(Color.TRANSPARENT);
+
+            PerspectiveCamera camera = new PerspectiveCamera(true);
+            camera.setNearClip(0.1);
+            camera.setFarClip(1200);
+            camera.setTranslateZ(-390);
+            camera.setFieldOfView(32);
+            subScene.setCamera(camera);
+            subScene.widthProperty().bind(widthProperty());
+            subScene.heightProperty().bind(heightProperty());
+            getChildren().add(subScene);
+        }
+
+        void setRotation(double rotation) {
+            playerRotation.setAngle(rotation);
+        }
+
+        void setSkin(Skin skin, double rotation) {
+            idleAnimation.stop();
+            playerRoot.getChildren().clear();
+            animatedHead = null;
+            animatedRightArm = null;
+            animatedLeftArm = null;
+            playerRotation.setAngle(rotation);
+
+            Image image = new Image(skin.file.toUri().toString(), false);
+            if (image.isError() || image.getWidth() < 64 || image.getHeight() < 32) {
+                return;
+            }
+
+            boolean modern = image.getHeight() >= 64;
+            image = createPixelSharpTexture(image);
+            boolean slim = skin.model == ArmModel.SLIM;
+            double unit = previewWidth >= 300 ? 5.5 : 5.0;
+            double headSize = 8 * unit;
+            double bodyWidth = 8 * unit;
+            double bodyHeight = 12 * unit;
+            double bodyDepth = 4 * unit;
+            double legWidth = 4 * unit;
+            double limbHeight = 12 * unit;
+            double armWidth = (slim ? 3 : 4) * unit;
+            double armDepth = 4 * unit;
+
+            Group headGroup = new Group();
+            animatedHead = createTexturedPart(image, headUv(false),
+                    headSize, headSize, headSize, 0, -60, 0, 0);
+            headGroup.getChildren().add(animatedHead);
+            if (modern) {
+                headGroup.getChildren().add(createTexturedPart(image, headUv(true),
+                        headSize, headSize, headSize, 0, -60, 0, 1.25));
+            }
+            Rotate headRotate = new Rotate(0, 0, -60, 0, Rotate.X_AXIS);
+            headGroup.getTransforms().add(headRotate);
+            playerRoot.getChildren().add(headGroup);
+
+            playerRoot.getChildren().add(createTexturedPart(image, bodyUv(false),
+                    bodyWidth, bodyHeight, bodyDepth, 0, -10, 0, 0));
+
+            Group rightArmGroup = new Group();
+            animatedRightArm = createTexturedPart(image, rightArmUv(false, slim),
+                    armWidth, limbHeight, armDepth,
+                    -(bodyWidth / 2 + armWidth / 2), -10, 0, 0);
+            rightArmGroup.getChildren().add(animatedRightArm);
+            if (modern) {
+                rightArmGroup.getChildren().add(createTexturedPart(image, rightArmUv(true, slim),
+                        armWidth, limbHeight, armDepth,
+                        -(bodyWidth / 2 + armWidth / 2), -10, 0, 1.25));
+            }
+            Rotate rightArmRotate = new Rotate(0,
+                    -(bodyWidth / 2 + armWidth / 2), -16, 0, Rotate.Z_AXIS);
+            rightArmGroup.getTransforms().add(rightArmRotate);
+            playerRoot.getChildren().add(rightArmGroup);
+
+            Group leftArmGroup = new Group();
+            animatedLeftArm = createTexturedPart(image, leftArmUv(false, slim),
+                    armWidth, limbHeight, armDepth,
+                    bodyWidth / 2 + armWidth / 2, -10, 0, 0);
+            leftArmGroup.getChildren().add(animatedLeftArm);
+            if (modern) {
+                leftArmGroup.getChildren().add(createTexturedPart(image, leftArmUv(true, slim),
+                        armWidth, limbHeight, armDepth,
+                        bodyWidth / 2 + armWidth / 2, -10, 0, 1.25));
+            }
+            Rotate leftArmRotate = new Rotate(0,
+                    bodyWidth / 2 + armWidth / 2, -16, 0, Rotate.Z_AXIS);
+            leftArmGroup.getTransforms().add(leftArmRotate);
+            playerRoot.getChildren().add(leftArmGroup);
+
+            playerRoot.getChildren().add(createTexturedPart(image, rightLegUv(false),
+                    legWidth, limbHeight, legWidth, -legWidth / 2, 50, 0, 0));
+            playerRoot.getChildren().add(createTexturedPart(image, leftLegUv(false),
+                    legWidth, limbHeight, legWidth, legWidth / 2, 50, 0, 0));
+
+            if (modern) {
+                playerRoot.getChildren().add(createTexturedPart(image, bodyUv(true),
+                        bodyWidth, bodyHeight, bodyDepth, 0, -10, 0, 1.25));
+                playerRoot.getChildren().add(createTexturedPart(image, rightLegUv(true),
+                        legWidth, limbHeight, legWidth, -legWidth / 2, 50, 0, 1.25));
+                playerRoot.getChildren().add(createTexturedPart(image, leftLegUv(true),
+                        legWidth, limbHeight, legWidth, legWidth / 2, 50, 0, 1.25));
+            }
+
+            if (previewWidth >= 200) {
+                idleAnimation.getKeyFrames().setAll(
+                        new KeyFrame(Duration.ZERO,
+                                new javafx.animation.KeyValue(headRotate.angleProperty(), -2),
+                                new javafx.animation.KeyValue(rightArmRotate.angleProperty(), 2),
+                                new javafx.animation.KeyValue(leftArmRotate.angleProperty(), -2)),
+                        new KeyFrame(Duration.seconds(1.5),
+                                new javafx.animation.KeyValue(headRotate.angleProperty(), 2),
+                                new javafx.animation.KeyValue(rightArmRotate.angleProperty(), -4),
+                                new javafx.animation.KeyValue(leftArmRotate.angleProperty(), 4)),
+                        new KeyFrame(Duration.seconds(3),
+                                new javafx.animation.KeyValue(headRotate.angleProperty(), -2),
+                                new javafx.animation.KeyValue(rightArmRotate.angleProperty(), 2),
+                                new javafx.animation.KeyValue(leftArmRotate.angleProperty(), -2))
+                );
+                idleAnimation.setCycleCount(Timeline.INDEFINITE);
+                idleAnimation.play();
+            }
+        }
+    }
+
+
+    private void createModsOverlay() {
+        modsOverlay = new StackPane();
+        modsOverlay.setAlignment(Pos.TOP_LEFT);
+        modsOverlay.setStyle("-fx-background-color: #12051f;");
+        modsOverlay.setVisible(false);
+        modsOverlay.setManaged(false);
+        modsOverlay.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+
+        BorderPane page = new BorderPane();
+        page.setPadding(new Insets(8));
+        page.setStyle("-fx-background-color: rgba(18, 5, 31, 0.97);");
+        page.prefWidthProperty().bind(modsOverlay.widthProperty());
+        page.prefHeightProperty().bind(modsOverlay.heightProperty());
+
+        HBox categoryTabs = new HBox(8);
+        categoryTabs.setAlignment(Pos.CENTER_LEFT);
+        categoryTabs.setPadding(new Insets(0, 0, 12, 8));
+        String[][] tabs = {
+                {"ALL", "all"},
+                {"MODPACKS", "modpack"},
+                {"MODS", "mod"},
+                {"RESOURCE PACKS", "resourcepack"},
+                {"SHADERS", "shader"},
+                {"DATAPACKS", "datapack"}
+        };
+        for (String[] tabData : tabs) {
+            String tabName = tabData[0];
+            String projectType = tabData[1];
+            Button tab = new Button(tabName);
+            tab.setMinHeight(48);
+            tab.setPadding(new Insets(0, 17, 0, 17));
+            tab.setStyle(modrinthTabStyle(projectType.equals(selectedProjectType)));
+            tab.setOnAction(e -> {
+                selectedProjectType = projectType;
+                selectedProjectLabel = tabName;
+                for (javafx.scene.Node node : categoryTabs.getChildren()) {
+                    if (node instanceof Button categoryButton) {
+                        categoryButton.setStyle(modrinthTabStyle(categoryButton == tab));
+                    }
+                }
+                modsSearchField.setPromptText("⌕  " + tabName + " SUCHEN...");
+                boolean showLoader = "mod".equals(projectType);
+                javafx.scene.Node loaderFilter = modsLoaderSelector.getParent();
+                if (loaderFilter != null) {
+                    loaderFilter.setVisible(showLoader);
+                    loaderFilter.setManaged(showLoader);
+                }
+                loadModrinthMods(true);
+            });
+            categoryTabs.getChildren().add(tab);
+        }
+        page.setTop(categoryTabs);
+
+        HBox content = new HBox(18);
+        content.setAlignment(Pos.TOP_LEFT);
+        content.setPadding(new Insets(0, 0, 0, 8));
+
+        VBox resultsArea = new VBox(10);
+        HBox.setHgrow(resultsArea, Priority.ALWAYS);
+        resultsArea.setMinWidth(0);
+
+        HBox searchRow = new HBox(9);
+        searchRow.setAlignment(Pos.CENTER_LEFT);
+        modsSearchField = new TextField();
+        modsSearchField.setPromptText("⌕  ALLES SUCHEN...");
+        modsSearchField.setPrefHeight(54);
+        modsSearchField.setStyle(modrinthFieldStyle());
+        HBox.setHgrow(modsSearchField, Priority.ALWAYS);
+        Button filterButton = new Button("☷");
+        filterButton.setMinSize(54, 54);
+        filterButton.setStyle(modrinthTabStyle(false));
+        filterButton.setOnAction(e -> modsVersionField.requestFocus());
+        searchRow.getChildren().addAll(modsSearchField, filterButton);
+
+        modsStatusLabel = smallCapsLabel("VERBINDE MIT MODRINTH...", 12, Color.web("#e0b5ff"));
+
+        ScrollPane scrollPane = new ScrollPane();
+        scrollPane.setFitToWidth(true);
+        scrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scrollPane.setStyle("-fx-background: transparent;-fx-background-color: transparent;-fx-border-color: transparent;");
+        modsCards = new VBox(0);
+        modsCards.setPadding(new Insets(0));
+        modsCards.setFillWidth(true);
+        scrollPane.setContent(modsCards);
+        VBox.setVgrow(scrollPane, Priority.ALWAYS);
+
+        modsLoadMoreButton = new Button("MEHR ERGEBNISSE LADEN");
+        modsLoadMoreButton.setStyle(modrinthActionStyle());
+        modsLoadMoreButton.setMaxWidth(Double.MAX_VALUE);
+        modsLoadMoreButton.setOnAction(e -> loadModrinthMods(false));
+        resultsArea.getChildren().addAll(searchRow, modsStatusLabel, scrollPane, modsLoadMoreButton);
+
+        VBox sidebar = new VBox(0);
+        sidebar.setMinWidth(250);
+        sidebar.setPrefWidth(290);
+        sidebar.setMaxWidth(320);
+        sidebar.setPadding(new Insets(0, 4, 0, 4));
+        sidebar.setStyle("-fx-background-color: rgba(25, 8, 43, 0.96);-fx-border-color: #65348b;-fx-border-width: 1px;");
+
+        modsVersionField = new TextField("1.21.10");
+        modsVersionField.setPromptText("SPIELVERSION SUCHEN");
+        modsVersionField.setPrefHeight(44);
+        modsVersionField.setStyle(modrinthFieldStyle());
+        modsLoaderSelector = new ComboBox<>();
+        modsLoaderSelector.getItems().addAll("Alle Loader", "Fabric", "Forge", "NeoForge", "Quilt");
+        modsLoaderSelector.setValue("Alle Loader");
+        modsLoaderSelector.setMaxWidth(Double.MAX_VALUE);
+        modsLoaderSelector.setStyle(modrinthComboStyle());
+        modsSortSelector = new ComboBox<>();
+        modsSortSelector.getItems().addAll("Relevanz", "Downloads", "Neueste", "Aktualisiert");
+        modsSortSelector.setValue("Downloads");
+        modsSortSelector.setMaxWidth(Double.MAX_VALUE);
+        modsSortSelector.setStyle(modrinthComboStyle());
+
+        sidebar.getChildren().addAll(
+                filterSection("GAME VERSIONS", paddedFilter(modsVersionField), false),
+                filterSection("MOD LOADERS", paddedFilter(modsLoaderSelector), false),
+                filterSection("SORTIERUNG", paddedFilter(modsSortSelector), true)
+        );
+
+        modsSearchField.setOnAction(e -> loadModrinthMods(true));
+        modsVersionField.setOnAction(e -> loadModrinthMods(true));
+        modsLoaderSelector.setOnAction(e -> loadModrinthMods(true));
+        modsSortSelector.setOnAction(e -> loadModrinthMods(true));
+
+        content.getChildren().addAll(resultsArea, sidebar);
+        page.setCenter(content);
+        modsOverlay.getChildren().add(page);
+    }
+
+    private VBox paddedFilter(javafx.scene.Node node) {
+        VBox wrapper = new VBox(node);
+        wrapper.setPadding(new Insets(9, 12, 12, 12));
+        if (node instanceof Label label) {
+            label.setTextFill(Color.web("#e8c7ff"));
+            label.setFont(uiFont(12));
+        }
+        return wrapper;
+    }
+
+    private VBox filterSection(String text, VBox body, boolean expanded) {
+        VBox section = new VBox(0);
+        Button heading = new Button(text + "                                      " + (expanded ? "⌃" : "⌄"));
+        heading.setAlignment(Pos.CENTER_LEFT);
+        heading.setMaxWidth(Double.MAX_VALUE);
+        heading.setMinHeight(48);
+        heading.setStyle("-fx-background-color: rgba(38, 13, 57, 0.98);-fx-text-fill: white;-fx-border-color: #65348b;-fx-border-width: 0 0 1px 0;-fx-font-family: '" + uiFontFamily + "';-fx-font-size: 12px;-fx-font-weight: bold;-fx-background-radius: 0;-fx-border-radius: 0;");
+        body.setVisible(expanded);
+        body.setManaged(expanded);
+        heading.setOnAction(e -> {
+            boolean show = !body.isVisible();
+            body.setVisible(show);
+            body.setManaged(show);
+            heading.setText(text + "                                      " + (show ? "⌃" : "⌄"));
+        });
+        section.getChildren().addAll(heading, body);
+        return section;
+    }
+
+    private String modrinthTabStyle(boolean selected) {
+        return "-fx-background-color: " + (selected ? "#7132a8" : "rgba(25, 8, 39, 0.96)") + ";" +
+                "-fx-text-fill: white;-fx-border-color: " + (selected ? "#e27aff" : "#65348b") + ";" +
+                "-fx-border-width: 1px;-fx-font-family: '" + uiFontFamily + "';-fx-font-size: 13px;-fx-font-weight: bold;-fx-background-radius: 0;-fx-border-radius: 0;-fx-cursor: hand;";
+    }
+
+    private String primaryButtonStyle(boolean hovered) {
+        return "-fx-background-color: " + (hovered ? "linear-gradient(to right, #9148dc, #d45adf)" : "linear-gradient(to right, #7132b8, #a23bd0)") + ";" +
+                "-fx-text-fill: white;-fx-font-family: '" + uiFontFamily + "';-fx-font-size: 13px;-fx-font-weight: bold;" +
+                "-fx-border-color: " + (hovered ? "#ffffff" : "#e4a4ff") + ";-fx-border-width: 1.5px;" +
+                "-fx-background-radius: 5px;-fx-border-radius: 5px;" +
+                (hovered ? "-fx-effect: dropshadow(gaussian, rgba(210,130,255,0.55), 13, 0.25, 0, 0);" : "") + "-fx-cursor: hand;";
+    }
+
+    private void stylePrimaryButton(Button button) {
+        button.setStyle(primaryButtonStyle(false));
+        button.setOnMouseEntered(event -> button.setStyle(primaryButtonStyle(true)));
+        button.setOnMouseExited(event -> button.setStyle(primaryButtonStyle(false)));
+    }
+
+    private LauncherProfile selectProfileForAction(String actionName) {
+        Dialog<ButtonType> dialog = new Dialog<>();
+        attachDialogToClient(dialog);
+        dialog.setTitle("Levar Client – Profil auswählen");
+        dialog.setHeaderText("PROFIL FÜR " + actionName.toUpperCase(Locale.ROOT) + " AUSWÄHLEN");
+        Label intro = new Label(launcherProfiles.isEmpty()
+                ? "Du hast noch kein Profil. Erstelle zuerst ein Minecraft-Profil, um fortzufahren."
+                : "Wähle ein vorhandenes Profil oder erstelle direkt ein neues.");
+        intro.setWrapText(true);
+        intro.setStyle("-fx-text-fill: #eadbff; -fx-font-size: 13px;");
+        ListView<LauncherProfile> list = new ListView<>();
+        list.getItems().setAll(launcherProfiles);
+        list.setPrefSize(500, 220);
+        list.setStyle("-fx-control-inner-background: #241033; -fx-background-color: #241033; -fx-control-inner-background-alt: #321348; -fx-text-fill: white; -fx-border-color: #8b45b5;");
+        if (selectedLauncherProfile != null) list.getSelectionModel().select(selectedLauncherProfile);
+        Button create = new Button("＋  PROFIL ERSTELLEN");
+        stylePrimaryButton(create);
+        create.setOnAction(event -> {
+            LauncherProfile created = showCreateProfileDialog(dialog.getDialogPane().getScene().getWindow());
+            if (created != null) {
+                launcherProfiles.add(created);
+                list.getItems().setAll(launcherProfiles);
+                list.getSelectionModel().select(created);
+                selectedLauncherProfile = created;
+                saveLauncherProfiles();
+                updateSelectedProfileLabel();
+            }
+        });
+        VBox content = new VBox(12, intro, list, create);
+        content.setPadding(new Insets(14));
+        content.setStyle("-fx-background-color: #1b0b2b;");
+        dialog.getDialogPane().setContent(content);
+        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+        dialog.getDialogPane().setStyle("-fx-background-color: #1b0b2b; -fx-border-color: #a45bff;");
+        styleLevarDialog(dialog);
+        LauncherProfile selected = dialog.showAndWait().filter(type -> type == ButtonType.OK)
+                .map(type -> list.getSelectionModel().getSelectedItem()).orElse(null);
+        if (selected == null) {
+            if (launcherProfiles.isEmpty()) return null;
+            return null;
+        }
+        selectedLauncherProfile = selected;
+        saveLauncherProfiles();
+        updateSelectedProfileLabel();
+        return selected;
+    }
+
+    private String modrinthActionStyle() {
+        return primaryButtonStyle(false);
+    }
+
+    private String modrinthFieldStyle() {
+        return "-fx-background-color: #1b0b2b;" +
+                "-fx-text-fill: white;-fx-prompt-text-fill: #c99ae8;" +
+                "-fx-border-color: #8849ad;-fx-border-width: 1px;" +
+                "-fx-font-family: '" + uiFontFamily + "';-fx-font-size: 14px;" +
+                "-fx-background-radius: 0;-fx-border-radius: 0;";
+    }
+
+    private String modrinthComboStyle() {
+        return "-fx-background-color: #2a1242;-fx-border-color: #8849ad;" +
+                "-fx-border-width: 1px;-fx-background-radius: 0;-fx-border-radius: 0;" +
+                "-fx-font-family: '" + uiFontFamily + "';-fx-font-size: 12px;";
+    }
+
+    private void openModsOverlay() {
+        languageOverlay.setVisible(false);
+        languageOverlay.setManaged(false);
+        skinsOverlay.setVisible(false);
+        skinsOverlay.setManaged(false);
+        modsOverlay.setVisible(true);
+        modsOverlay.setManaged(true);
+        modsOverlay.toFront();
+        if (modsCards.getChildren().isEmpty()) {
+            loadModrinthMods(true);
+        }
+    }
+
+    private void closeModsOverlay() {
+        modsOverlay.setVisible(false);
+        modsOverlay.setManaged(false);
+    }
+
+    private void loadModrinthMods(boolean reset) {
+        if (modsLoading && !reset) return;
+
+        if (reset) {
+            modsOffset = 0;
+            modsTotalHits = 0;
+            modsCards.getChildren().clear();
+            modsSearchGeneration++;
+        }
+
+        long generation = modsSearchGeneration;
+        modsLoading = true;
+        modsLoadMoreButton.setDisable(true);
+        modsStatusLabel.setGraphic(
+                smallCaps("LADE " + selectedProjectLabel + " VON MODRINTH...", 13, Color.web("#e0b5ff"))
+        );
+
+        String query = modsSearchField.getText() == null
+                ? "" : modsSearchField.getText().trim();
+        String gameVersion = modsVersionField.getText() == null
+                ? "" : modsVersionField.getText().trim();
+        String loader = modsLoaderSelector.getValue();
+        String projectType = selectedProjectType;
+        String projectLabel = selectedProjectLabel;
+        String sort = switch (modsSortSelector.getValue()) {
+            case "Downloads" -> "downloads";
+            case "Neueste" -> "newest";
+            case "Aktualisiert" -> "updated";
+            default -> "relevance";
+        };
+        int offset = modsOffset;
+
+        CompletableFuture.supplyAsync(() -> {
+            try {
+                StringBuilder facets = new StringBuilder("[");
+                if (!"all".equals(projectType)) {
+                    facets.append("[\"project_type:").append(projectType).append("\"]");
+                }
+                if ("mod".equals(projectType) && loader != null && !loader.equals("Alle Loader")) {
+                    String loaderFacet = switch (loader) {
+                        case "NeoForge" -> "neoforge";
+                        default -> loader.toLowerCase(Locale.ROOT);
+                    };
+                    if (facets.length() > 1) facets.append(",");
+                    facets.append("[\"categories:").append(loaderFacet).append("\"]");
+                }
+                if (!gameVersion.isBlank()) {
+                    if (facets.length() > 1) facets.append(",");
+                    facets.append("[\"versions:").append(gameVersion.replace("\"", "")).append("\"]");
+                }
+                facets.append("]");
+
+                StringBuilder url = new StringBuilder(
+                        "https://api.modrinth.com/v2/search?limit=20&offset="
+                ).append(offset)
+                        .append("&index=").append(sort)
+                        .append("&facets=").append(URLEncoder.encode(
+                                facets.toString(), StandardCharsets.UTF_8
+                        ));
+                if (!query.isBlank()) {
+                    url.append("&query=").append(URLEncoder.encode(
+                            query, StandardCharsets.UTF_8
+                    ));
+                }
+
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(url.toString()))
+                        .timeout(java.time.Duration.ofSeconds(25))
+                        .header("User-Agent", "Lxvarr/LevarClient/1.0.0")
+                        .header("Accept", "application/json")
+                        .GET()
+                        .build();
+
+                HttpResponse<String> response = modrinthHttp.send(
+                        request, HttpResponse.BodyHandlers.ofString()
+                );
+                if (response.statusCode() != 200) {
+                    throw new IOException("Modrinth antwortete mit HTTP " + response.statusCode());
+                }
+
+                JsonObject root = JsonParser.parseString(response.body()).getAsJsonObject();
+                JsonArray hits = root.getAsJsonArray("hits");
+                int total = root.has("total_hits") ? root.get("total_hits").getAsInt() : 0;
+                List<ModrinthProject> projects = new ArrayList<>();
+
+                for (JsonElement element : hits) {
+                    JsonObject item = element.getAsJsonObject();
+                    List<String> categories = new ArrayList<>();
+                    if (item.has("categories") && item.get("categories").isJsonArray()) {
+                        for (JsonElement category : item.getAsJsonArray("categories")) {
+                            categories.add(category.getAsString());
+                        }
+                    }
+                    projects.add(new ModrinthProject(
+                            jsonString(item, "project_id"),
+                            jsonString(item, "slug"),
+                            jsonString(item, "title"),
+                            jsonString(item, "description"),
+                            jsonString(item, "author"),
+                            jsonString(item, "icon_url"),
+                            jsonString(item, "project_type"),
+                            item.has("downloads") ? item.get("downloads").getAsLong() : 0L,
+                            categories
+                    ));
+                }
+                return new ModrinthSearchResult(projects, total, null);
+            } catch (Exception exception) {
+                return new ModrinthSearchResult(List.of(), 0, exception.getMessage());
+            }
+        }, modrinthExecutor).thenAccept(result -> Platform.runLater(() -> {
+            if (generation != modsSearchGeneration) {
+                return;
+            }
+
+            modsLoading = false;
+            modsLoadMoreButton.setDisable(false);
+
+            if (result.error() != null) {
+                modsStatusLabel.setGraphic(
+                        smallCaps("FEHLER: " + result.error(), 13, Color.web("#ff9b9b"))
+                );
+                if (modsCards.getChildren().isEmpty()) {
+                    modsCards.getChildren().add(smallCapsLabel(
+                            "MODRINTH KONNTE NICHT ERREICHT WERDEN. PRÜFE DEINE INTERNETVERBINDUNG.",
+                            16, Color.web("#e0b5ff")
+                    ));
+                }
+                modsLoadMoreButton.setDisable(true);
+                return;
+            }
+
+            modsTotalHits = result.total();
+            for (ModrinthProject project : result.projects()) {
+                modsCards.getChildren().add(createModrinthCard(project));
+            }
+            modsOffset += result.projects().size();
+
+            modsStatusLabel.setGraphic(smallCaps(
+                    String.format(Locale.GERMAN, "%,d %s GEFUNDEN · %d ANGEZEIGT",
+                            modsTotalHits, projectLabel, modsOffset),
+                    13, Color.web("#e0b5ff")
+            ));
+
+            boolean more = modsOffset < modsTotalHits && !result.projects().isEmpty();
+            modsLoadMoreButton.setVisible(more);
+            modsLoadMoreButton.setManaged(more);
+            if (!more && modsOffset == 0) {
+                modsCards.getChildren().add(smallCapsLabel(
+                        "KEINE PASSENDEN " + projectLabel + " GEFUNDEN.", 16, Color.web("#e0b5ff")
+                ));
+            }
+        }));
+    }
+
+    private record ModrinthSearchResult(
+            List<ModrinthProject> projects,
+            int total,
+            String error
+    ) {
+    }
+
+    private String jsonString(JsonObject object, String key) {
+        return object.has(key) && !object.get(key).isJsonNull()
+                ? object.get(key).getAsString() : "";
+    }
+
+    private void loadModrinthIcon(String imageUrl, StackPane iconBox, Label fallback) {
+        if (imageUrl == null || imageUrl.isBlank()) return;
+        Image cached = modrinthIconCache.get(imageUrl);
+        if (cached != null) {
+            ImageView cachedView = new ImageView(cached);
+            cachedView.setFitWidth(80);
+            cachedView.setFitHeight(80);
+            cachedView.setPreserveRatio(true);
+            iconBox.getChildren().setAll(cachedView);
+            return;
+        }
+        final URI imageUri;
+        try {
+            imageUri = URI.create(imageUrl.trim());
+            if (!"https".equalsIgnoreCase(imageUri.getScheme()) && !"http".equalsIgnoreCase(imageUri.getScheme())) return;
+        } catch (IllegalArgumentException exception) {
+            return;
+        }
+        modrinthExecutor.execute(() -> {
+            try {
+                HttpRequest request = HttpRequest.newBuilder(imageUri)
+                        .timeout(java.time.Duration.ofSeconds(25))
+                        .header("User-Agent", "Mozilla/5.0 LevarClient/1.0")
+                        .header("Accept", "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*,*/*;q=0.8")
+                        .GET().build();
+                HttpResponse<byte[]> response = modrinthHttp.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                if (response.statusCode() < 200 || response.statusCode() >= 300 || response.body() == null || response.body().length == 0) return;
+                BufferedImage buffered = ImageIO.read(new ByteArrayInputStream(response.body()));
+                if (buffered == null) {
+                    Image fxImage = new Image(new ByteArrayInputStream(response.body()), 0, 0, true, true);
+                    if (fxImage.isError() || fxImage.getWidth() <= 0 || fxImage.getHeight() <= 0) return;
+                    Platform.runLater(() -> installModrinthIcon(imageUrl, fxImage, iconBox));
+                    return;
+                }
+                WritableImage writable = new WritableImage(buffered.getWidth(), buffered.getHeight());
+                PixelWriter writer = writable.getPixelWriter();
+                for (int y = 0; y < buffered.getHeight(); y++) {
+                    for (int x = 0; x < buffered.getWidth(); x++) writer.setArgb(x, y, buffered.getRGB(x, y));
+                }
+                Platform.runLater(() -> installModrinthIcon(imageUrl, writable, iconBox));
+            } catch (Exception exception) {
+                System.err.println("Levar Client: Modrinth-Icon konnte nicht geladen werden: " + imageUrl + " - " + exception.getMessage());
+            }
+        });
+    }
+
+    private void installModrinthIcon(String imageUrl, Image image, StackPane iconBox) {
+        modrinthIconCache.put(imageUrl, image);
+        if (iconBox.getScene() == null) return;
+        ImageView imageView = new ImageView(image);
+        imageView.setFitWidth(80);
+        imageView.setFitHeight(80);
+        imageView.setPreserveRatio(true);
+        imageView.setSmooth(true);
+        iconBox.getChildren().setAll(imageView);
+    }
+
+    private VBox createModrinthCard(ModrinthProject project) {
+        VBox card = new VBox(12);
+        card.setAlignment(Pos.TOP_LEFT);
+        card.setPadding(new Insets(18));
+        card.setFillWidth(true);
+        card.setStyle(
+                "-fx-background-color: linear-gradient(to bottom right, rgba(35, 13, 55, 0.98), rgba(24, 8, 39, 0.98));" +
+                        "-fx-border-color: #773c9e; -fx-border-width: 1px;" +
+                        "-fx-background-radius: 9px; -fx-border-radius: 9px;" +
+                        "-fx-effect: dropshadow(gaussian, rgba(170, 70, 255, 0.13), 14, 0.12, 0, 3);"
+        );
+
+        HBox topRow = new HBox(16);
+        topRow.setAlignment(Pos.TOP_LEFT);
+        topRow.setFillHeight(true);
+
+        StackPane iconBox = new StackPane();
+        iconBox.setMinSize(88, 88);
+        iconBox.setPrefSize(88, 88);
+        iconBox.setMaxSize(88, 88);
+        iconBox.setStyle(
+                "-fx-background-color: #28113d; -fx-border-color: #a855f7;" +
+                        "-fx-border-radius: 7px; -fx-background-radius: 7px;"
+        );
+        Label iconFallback = smallCapsLabel("MOD", 15, Color.web("#e0b5ff"));
+        iconBox.getChildren().add(iconFallback);
+        loadModrinthIcon(project.iconUrl(), iconBox, iconFallback);
+
+        VBox details = new VBox(7);
+        details.setAlignment(Pos.TOP_LEFT);
+        HBox.setHgrow(details, Priority.ALWAYS);
+        details.setMinWidth(0);
+
+        Label title = smallCapsLabel(project.title(), 18, Color.WHITE);
+        title.setWrapText(true);
+        title.setMaxWidth(Double.MAX_VALUE);
+        Label author = smallCapsLabel(
+                "VON " + project.author() + "  ·  " +
+                        String.format(Locale.GERMAN, "%,d DOWNLOADS", project.downloads()),
+                11, Color.web("#e0b5ff")
+        );
+        author.setWrapText(true);
+
+        Label description = new Label(project.description() == null ? "" : project.description());
+        description.setTextFill(Color.web("#f4e8ff"));
+        description.setFont(uiFont(14));
+        description.setWrapText(true);
+        description.setMaxWidth(Double.MAX_VALUE);
+        description.setMinHeight(Region.USE_PREF_SIZE);
+        description.setMaxHeight(Double.MAX_VALUE);
+
+        Label category = smallCapsLabel(
+                project.categories().isEmpty()
+                        ? selectedProjectLabel
+                        : String.join(" · ", project.categories().stream().limit(4).toList()),
+                10, Color.web("#ff9bd7")
+        );
+        category.setWrapText(true);
+        details.getChildren().addAll(title, author, description, category);
+        topRow.getChildren().addAll(iconBox, details);
+
+        HBox installRow = new HBox();
+        installRow.setAlignment(Pos.CENTER_RIGHT);
+        installRow.setPadding(new Insets(4, 0, 0, 0));
+        Button openButton = new Button("⇩  INSTALL");
+        openButton.setMinWidth(132);
+        openButton.setMinHeight(42);
+        openButton.setPadding(new Insets(0, 18, 0, 18));
+        stylePrimaryButton(openButton);
+        openButton.setOnAction(e -> {
+            LauncherProfile targetProfile = selectProfileForAction("Mod-Installation");
+            if (targetProfile == null) return;
+            if (!"Fabric".equalsIgnoreCase(targetProfile.loader())) {
+                showError("Das Profil '" + targetProfile.name() + "' verwendet Vanilla. Für Mods musst du ein Fabric-Profil auswählen oder erstellen.");
+                return;
+            }
+            showError("Profil '" + targetProfile.name() + "' ausgewählt. Der direkte Modrinth-Versionsdownload und das Speichern der .jar-Datei in den mods-Ordner werden als nächster Schritt angebunden.");
+        });
+        installRow.getChildren().add(openButton);
+        card.getChildren().addAll(topRow, installRow);
+        return card;
+    }
+
+
+    private void createSkinsOverlay() {
+        skinsOverlay = new StackPane();
+        skinsOverlay.setAlignment(Pos.TOP_LEFT);
+        skinsOverlay.setStyle("-fx-background-color: #16052d;");
+
+        skinsOverlay.setVisible(false);
+        skinsOverlay.setManaged(false);
+        skinsOverlay.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+
+        VBox window = new VBox(16);
+        window.setAlignment(Pos.TOP_LEFT);
+        window.setPadding(new Insets(25, 30, 25, 30));
+        window.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        window.prefWidthProperty().bind(skinsOverlay.widthProperty());
+        window.prefHeightProperty().bind(skinsOverlay.heightProperty());
+
+        window.setStyle(
+                "-fx-background-color: #1b0835;" +
+                        "-fx-border-color: #a45bff;" +
+                        "-fx-border-width: 2px;" +
+                        "-fx-effect: dropshadow(gaussian, rgba(0,0,0,0.8), 30, 0.4, 0, 8);"
+        );
+
+        HBox headingRow = new HBox(15);
+        headingRow.setAlignment(Pos.CENTER_LEFT);
+
+        Label heading = smallCapsLabel(
+                "SKIN BIBLIOTHEK",
+                29,
+                Color.WHITE
+        );
+
+        HBox.setHgrow(heading, Priority.ALWAYS);
+
+        Button closeButton = new Button("×");
+
+        closeButton.setMinSize(42, 42);
+        closeButton.setPrefSize(42, 42);
+        closeButton.setMaxSize(42, 42);
+
+        String closeNormal =
+                "-fx-background-color: #a92348;" +
+                        "-fx-text-fill: white;" +
+                        "-fx-font-size: 27px;" +
+                        "-fx-font-weight: bold;" +
+                        "-fx-background-radius: 8px;" +
+                        "-fx-border-radius: 8px;" +
+                        "-fx-border-color: #e85b7d;" +
+                        "-fx-cursor: hand;";
+
+        String closeHover =
+                "-fx-background-color: #ed315b;" +
+                        "-fx-text-fill: white;" +
+                        "-fx-font-size: 29px;" +
+                        "-fx-font-weight: bold;" +
+                        "-fx-background-radius: 8px;" +
+                        "-fx-border-radius: 8px;" +
+                        "-fx-border-color: white;" +
+                        "-fx-effect: dropshadow(gaussian, #ff315e, 15, 0.5, 0, 0);" +
+                        "-fx-cursor: hand;";
+
+        closeButton.setStyle(closeNormal);
+        closeButton.setOnMouseEntered(e ->
+                closeButton.setStyle(closeHover)
+        );
+        closeButton.setOnMouseExited(e ->
+                closeButton.setStyle(closeNormal)
+        );
+        closeButton.setOnAction(e -> closeSkinsOverlay());
+
+        headingRow.getChildren().addAll(heading, closeButton);
+
+        Label information = smallCapsLabel(
+                "VERWALTE DEINE SKINS, ÄNDERE IHRE NAMEN UND RÜSTE SIE AUS.",
+                13,
+                Color.web("#cdb0ef")
+        );
+
+        HBox toolbar = new HBox(12);
+        toolbar.setAlignment(Pos.CENTER_LEFT);
+
+        skinSearchField = new TextField();
+        skinSearchField.setPromptText("SKINS SUCHEN...");
+        skinSearchField.setPrefHeight(48);
+        skinSearchField.setStyle(
+                "-fx-background-color: #32145a;" +
+                        "-fx-text-fill: white;" +
+                        "-fx-prompt-text-fill: #b89bd8;" +
+                        "-fx-border-color: #a45bff;" +
+                        "-fx-border-width: 1.5px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-font-size: 15px;" +
+                        "-fx-background-radius: 0;" +
+                        "-fx-border-radius: 0;"
+        );
+
+        HBox.setHgrow(skinSearchField, Priority.ALWAYS);
+
+        Button uploadButton = new Button("+ SKIN HOCHLADEN");
+        uploadButton.setPrefHeight(48);
+        uploadButton.setStyle(normalSkinButtonStyle());
+        uploadButton.setOnAction(e -> importSkin());
+
+        toolbar.getChildren().addAll(
+                skinSearchField,
+                uploadButton
+        );
+
+        skinCountLabel = smallCapsLabel(
+                "0 SKINS",
+                13,
+                Color.web("#d0b4ff")
+        );
+
+        ScrollPane scrollPane = new ScrollPane();
+        scrollPane.setFitToWidth(true);
+        scrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scrollPane.setStyle(
+                "-fx-background: #19072f;" +
+                        "-fx-background-color: #19072f;" +
+                        "-fx-border-color: #60318f;" +
+                        "-fx-border-width: 1px;"
+        );
+
+        skinCards = new VBox(12);
+        skinCards.setPadding(new Insets(14));
+        skinCards.setFillWidth(true);
+
+        scrollPane.setContent(skinCards);
+        VBox.setVgrow(scrollPane, Priority.ALWAYS);
+
+        Label footer = smallCapsLabel(
+                "DEINE SKINS WERDEN AUTOMATISCH AUF DEINEM PC GESPEICHERT.",
+                12,
+                Color.web("#a98acb")
+        );
+
+        window.getChildren().addAll(
+                headingRow,
+                information,
+                toolbar,
+                skinCountLabel,
+                scrollPane,
+                footer
+        );
+
+        skinsOverlay.getChildren().add(window);
+
+        skinSearchField.textProperty().addListener(
+                (obs, oldValue, newValue) -> refreshSkinList()
+        );
+
+        skinsOverlay.setOnMouseClicked(e -> {
+            if (e.getTarget() == skinsOverlay) {
+                closeSkinsOverlay();
+            }
+        });
+
+        refreshSkinList();
+    }
+
+    private String normalSkinButtonStyle() {
+        return
+                "-fx-background-color: #7132b8;" +
+                        "-fx-text-fill: white;" +
+                        "-fx-font-size: 13px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-border-color: #c18aff;" +
+                        "-fx-border-width: 1px;" +
+                        "-fx-background-radius: 0;" +
+                        "-fx-border-radius: 0;" +
+                        "-fx-cursor: hand;" +
+                        "-fx-padding: 10px 18px;";
+    }
+
+    private Button createSkinButton(
+            String text,
+            Runnable action,
+            boolean active
+    ) {
+        Button button = new Button(text);
+
+        String normal =
+                "-fx-background-color: " +
+                        (active ? "#a45bff" : "#7132b8") + ";" +
+                        "-fx-text-fill: white;" +
+                        "-fx-font-size: 12px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-border-color: #c18aff;" +
+                        "-fx-border-width: 1px;" +
+                        "-fx-background-radius: 0;" +
+                        "-fx-border-radius: 0;" +
+                        "-fx-cursor: hand;" +
+                        "-fx-padding: 9px 13px;";
+
+        String hover =
+                "-fx-background-color: #914ce0;" +
+                        "-fx-text-fill: white;" +
+                        "-fx-font-size: 12px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-border-color: white;" +
+                        "-fx-border-width: 1px;" +
+                        "-fx-background-radius: 0;" +
+                        "-fx-border-radius: 0;" +
+                        "-fx-cursor: hand;" +
+                        "-fx-padding: 9px 13px;";
+
+        button.setStyle(normal);
+        button.setOnMouseEntered(e -> button.setStyle(hover));
+        button.setOnMouseExited(e -> button.setStyle(normal));
+        button.setOnAction(e -> action.run());
+
+        return button;
+    }
+
+    private void refreshSkinList() {
+        if (skinCards == null) return;
+
+        skinCards.getChildren().clear();
+
+        String search = skinSearchField == null
+                ? ""
+                : skinSearchField.getText().trim().toLowerCase();
+
+        List<Skin> filtered = skins.stream()
+                .filter(skin ->
+                        skin.name.toLowerCase().contains(search)
+                )
+                .sorted((a, b) ->
+                        a.name.compareToIgnoreCase(b.name)
+                )
+                .toList();
+
+        skinCountLabel.setGraphic(
+                smallCaps(
+                        filtered.size() + " / " + skins.size() + " SKINS",
+                        13,
+                        Color.web("#d0b4ff")
+                )
+        );
+
+        if (filtered.isEmpty()) {
+            Label empty = smallCapsLabel(
+                    skins.isEmpty()
+                            ? "DU HAST NOCH KEINE SKINS HOCHGELADEN."
+                            : "KEIN SKIN MIT DIESEM NAMEN GEFUNDEN.",
+                    17,
+                    Color.web("#d0b4ff")
+            );
+
+            empty.setAlignment(Pos.CENTER);
+            empty.setMaxWidth(Double.MAX_VALUE);
+            empty.setPadding(new Insets(50));
+
+            skinCards.getChildren().add(empty);
+            return;
+        }
+
+        for (Skin skin : filtered) {
+            skinCards.getChildren().add(createSkinCard(skin));
+        }
+    }
+
+    private VBox createSkinCard(Skin skin) {
+        boolean active = activeSkinFile != null &&
+                activeSkinFile.equals(skin.file);
+
+        HBox card = new HBox(20);
+        card.setAlignment(Pos.CENTER_LEFT);
+        card.setPadding(new Insets(15));
+        card.setMinHeight(285);
+        card.setStyle(
+                "-fx-background-color: #281044;" +
+                        "-fx-border-color: " +
+                        (active ? "#d4a2ff" : "#62368f") + ";" +
+                        "-fx-border-width: " +
+                        (active ? "2px" : "1px") + ";"
+        );
+
+        SkinPreview preview = createSkinCanvas(180, 270);
+        double[] cardRotation = {-12};
+        double[] dragStartX = {0};
+        double[] dragStartRotation = {0};
+        boolean[] dragging = {false};
+
+        drawSkin(preview, skin, cardRotation[0]);
+
+        preview.setOnMousePressed(e -> {
+            if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY) {
+                return;
+            }
+
+            dragging[0] = true;
+            dragStartX[0] = e.getSceneX();
+            dragStartRotation[0] = cardRotation[0];
+            preview.setCursor(javafx.scene.Cursor.CLOSED_HAND);
+            e.consume();
+        });
+
+        preview.setOnMouseDragged(e -> {
+            if (!dragging[0]) return;
+
+            cardRotation[0] = dragStartRotation[0] +
+                    (e.getSceneX() - dragStartX[0]) * 1.1;
+
+            drawSkin(preview, skin, cardRotation[0]);
+            e.consume();
+        });
+
+        preview.setOnMouseReleased(e -> {
+            dragging[0] = false;
+            preview.setCursor(javafx.scene.Cursor.OPEN_HAND);
+            e.consume();
+        });
+
+        preview.setOnMouseExited(e -> {
+            if (!dragging[0]) {
+                preview.setCursor(javafx.scene.Cursor.OPEN_HAND);
+            }
+        });
+
+        preview.setCursor(javafx.scene.Cursor.OPEN_HAND);
+
+        StackPane previewBox = new StackPane(preview);
+        previewBox.setAlignment(Pos.CENTER);
+        previewBox.setPrefWidth(205);
+        previewBox.setMinWidth(205);
+        previewBox.setPrefHeight(275);
+        previewBox.setStyle(
+                "-fx-background-color: #19072f;" +
+                        "-fx-border-color: #70419b;" +
+                        "-fx-border-width: 1px;"
+        );
+
+        VBox details = new VBox(13);
+        details.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(details, Priority.ALWAYS);
+
+        TextField nameField = new TextField(skin.name);
+        nameField.setPromptText("SKIN-NAME");
+        nameField.setPrefHeight(42);
+        nameField.setStyle(
+                "-fx-background-color: #32145a;" +
+                        "-fx-text-fill: white;" +
+                        "-fx-prompt-text-fill: #b89bd8;" +
+                        "-fx-border-color: #a45bff;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-font-size: 17px;"
+        );
+
+        nameField.setOnAction(e ->
+                saveInlineSkinName(skin, nameField)
+        );
+
+        nameField.focusedProperty().addListener(
+                (obs, oldValue, focused) -> {
+                    if (!focused &&
+                            editingSkin == skin) {
+                        String newName = nameField.getText().trim();
+
+                        if (!newName.isEmpty()) {
+                            skin.name = newName;
+                            saveSkinMetadata(skin);
+                        }
+
+                        editingSkin = null;
+                        refreshSkinList();
+                    }
+                }
+        );
+
+        Label modelLabel = smallCapsLabel(
+                "ARM-MODELL: " + skin.model.name(),
+                13,
+                Color.web("#cdb0ef")
+        );
+
+        Label status = smallCapsLabel(
+                active ? "● AKTIVER SKIN" : "○ NICHT AUSGERÜSTET",
+                13,
+                active ? Color.web("#d6a5ff") : Color.web("#b89bd8")
+        );
+
+        HBox modelButtons = new HBox(9);
+        modelButtons.setAlignment(Pos.CENTER_LEFT);
+
+        Button classicButton = createSkinButton(
+                "CLASSIC",
+                () -> changeSkinModel(skin, ArmModel.CLASSIC),
+                skin.model == ArmModel.CLASSIC
+        );
+
+        Button slimButton = createSkinButton(
+                "SLIM",
+                () -> changeSkinModel(skin, ArmModel.SLIM),
+                skin.model == ArmModel.SLIM
+        );
+
+        modelButtons.getChildren().addAll(
+                classicButton,
+                slimButton
+        );
+
+        HBox actions = new HBox(9);
+        actions.setAlignment(Pos.CENTER_LEFT);
+
+        Button equipButton = createSkinButton(
+                active ? "BENUTZT" : "BENUTZEN",
+                () -> equipSkin(skin),
+                active
+        );
+
+        Button deleteButton = createSkinButton(
+                "LÖSCHEN",
+                () -> deleteSkin(skin),
+                false
+        );
+
+        Button renameButton = createSkinButton(
+                "NAME BEARBEITEN",
+                () -> {
+                    editingSkin = skin;
+                    nameField.requestFocus();
+                    nameField.selectAll();
+                },
+                false
+        );
+
+        actions.getChildren().addAll(
+                equipButton,
+                renameButton,
+                deleteButton
+        );
+
+        details.getChildren().addAll(
+                nameField,
+                modelLabel,
+                status,
+                modelButtons,
+                actions
+        );
+
+        card.getChildren().addAll(
+                previewBox,
+                details
+        );
+
+        return new VBox(card);
+    }
+
+    private void openSkinsOverlay() {
+        languageOverlay.setVisible(false);
+        languageOverlay.setManaged(false);
+        modsOverlay.setVisible(false);
+        modsOverlay.setManaged(false);
+        refreshSkinList();
+        skinsOverlay.setVisible(true);
+        skinsOverlay.setManaged(true);
+        skinsOverlay.toFront();
+    }
+
+    private void closeSkinsOverlay() {
+        skinsOverlay.setVisible(false);
+        skinsOverlay.setManaged(false);
+    }
+
+    private void showError(String message) {
+        Alert alert = new Alert(Alert.AlertType.ERROR);
+        attachAlertToClient(alert);
+        alert.setTitle("Levar Client");
+        alert.setHeaderText("FEHLER");
+        alert.setContentText(message);
+        styleLevarAlert(alert);
+        alert.showAndWait();
+    }
+
+    private enum Language {
+        GERMAN,
+        GERMAN_AUSTRIA,
+        GERMAN_SWITZERLAND,
+        ENGLISH,
+        FRENCH,
+        FRENCH_SWITZERLAND,
+        SPANISH,
+        ITALIAN,
+        ITALIAN_SWITZERLAND,
+        ROMANSH,
+        PORTUGUESE,
+        DUTCH,
+        TURKISH,
+        POLISH,
+        SWEDISH,
+        DANISH,
+        NORWEGIAN,
+        FINNISH
+    }
+
+    private Language currentLanguage = Language.GERMAN;
+
+    private Label brand;
+    private Label version;
+    private Label instance;
+    private Button player;
+    private Label playerName;
+    private Label server;
+    private Label selectedVersion;
+
+    private Button launch;
+    private HBox navigation;
+    private final List<LauncherProfile> launcherProfiles = new ArrayList<>();
+    private Path launcherDataDirectory;
+    private Path profilesFile;
+    private LauncherProfile selectedLauncherProfile;
+    private boolean minecraftAccountAuthenticated;
+    private String authenticatedMinecraftName = "";
+
+    private StackPane appRoot;
+    private StackPane languageOverlay;
+
+    private ComboBox<Language> languageSelector;
+
+    private Label languageHeading;
+    private Label languageInformation;
+    private Label languageLabel;
+    private Label selectedLanguageValue;
+    private Button cancelLanguageButton;
+
+    private String languageName(Language language) {
+        if (language == null) return "";
+
+        return switch (language) {
+            case GERMAN -> "Deutsch";
+            case GERMAN_AUSTRIA -> "Österreichisches Deutsch";
+            case GERMAN_SWITZERLAND -> "Schweizer Hochdeutsch";
+            case ENGLISH -> "English";
+            case FRENCH -> "Français";
+            case FRENCH_SWITZERLAND -> "Français (Suisse)";
+            case SPANISH -> "Español";
+            case ITALIAN -> "Italiano";
+            case ITALIAN_SWITZERLAND -> "Italiano (Svizzera)";
+            case ROMANSH -> "Rumantsch";
+            case PORTUGUESE -> "Português";
+            case DUTCH -> "Nederlands";
+            case TURKISH -> "Türkçe";
+            case POLISH -> "Polski";
+            case SWEDISH -> "Svenska";
+            case DANISH -> "Dansk";
+            case NORWEGIAN -> "Norsk";
+            case FINNISH -> "Suomi";
+        };
+    }
+
+    private String languageFlag(Language language) {
+        return switch (language) {
+            case GERMAN -> "🇩🇪";
+            case GERMAN_AUSTRIA -> "🇦🇹";
+            case GERMAN_SWITZERLAND -> "🇨🇭";
+            case ENGLISH -> "🇬🇧";
+            case FRENCH -> "🇫🇷";
+            case FRENCH_SWITZERLAND -> "🇨🇭";
+            case SPANISH -> "🇪🇸";
+            case ITALIAN -> "🇮🇹";
+            case ITALIAN_SWITZERLAND -> "🇨🇭";
+            case ROMANSH -> "🇨🇭";
+            case PORTUGUESE -> "🇵🇹";
+            case DUTCH -> "🇳🇱";
+            case TURKISH -> "🇹🇷";
+            case POLISH -> "🇵🇱";
+            case SWEDISH -> "🇸🇪";
+            case DANISH -> "🇩🇰";
+            case NORWEGIAN -> "🇳🇴";
+            case FINNISH -> "🇫🇮";
+        };
+    }
+
+    private String languageDisplay(Language language) {
+        return languageFlag(language) + "   " + languageName(language);
+    }
+
+    private String translate(String german, String english) {
+        String result = switch (german) {
+            case "▣  1 INSTANZ" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "▣  1 INSTANZ";
+                case ENGLISH, FRENCH, FRENCH_SWITZERLAND -> "▣  1 INSTANCE";
+                case SPANISH -> "▣  1 INSTANCIA";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "▣  1 ISTANZA";
+                case ROMANSH -> "▣  1 INSTANZA";
+                case PORTUGUESE -> "▣  1 INSTÂNCIA";
+                case DUTCH -> "▣  1 INSTANTIE";
+                case TURKISH -> "▣  1 ÖRNEK";
+                case POLISH -> "▣  1 INSTANCJA";
+                case SWEDISH, DANISH, NORWEGIAN -> "▣  1 INSTANS";
+                case FINNISH -> "▣  1 INSTANSSI";
+            };
+
+            case "☻  SPIELER  ▼" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "☻  SPIELER  ▼";
+                case ENGLISH -> "☻  PLAYER  ▼";
+                case FRENCH, FRENCH_SWITZERLAND -> "☻  JOUEUR  ▼";
+                case SPANISH -> "☻  JUGADOR  ▼";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "☻  GIOCATORE  ▼";
+                case ROMANSH -> "☻  JUGADER  ▼";
+                case PORTUGUESE -> "☻  JOGADOR  ▼";
+                case DUTCH -> "☻  SPELER  ▼";
+                case TURKISH -> "☻  OYUNCU  ▼";
+                case POLISH -> "☻  GRACZ  ▼";
+                case SWEDISH -> "☻  SPELARE  ▼";
+                case DANISH, NORWEGIAN -> "☻  SPILLER  ▼";
+                case FINNISH -> "☻  PELAAJA  ▼";
+            };
+
+            case "⚡ Spieler" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "⚡ Spieler";
+                case ENGLISH -> "⚡ Player";
+                case FRENCH, FRENCH_SWITZERLAND -> "⚡ Joueur";
+                case SPANISH -> "⚡ Jugador";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "⚡ Giocatore";
+                case ROMANSH -> "⚡ Jugader";
+                case PORTUGUESE -> "⚡ Jogador";
+                case DUTCH -> "⚡ Speler";
+                case TURKISH -> "⚡ Oyuncu";
+                case POLISH -> "⚡ Gracz";
+                case SWEDISH -> "⚡ Spelare";
+                case DANISH, NORWEGIAN -> "⚡ Spiller";
+                case FINNISH -> "⚡ Pelaaja";
+            };
+
+            case "STARTEN                    ▼" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "STARTEN                    ▼";
+                case ENGLISH -> "LAUNCH                    ▼";
+                case FRENCH, FRENCH_SWITZERLAND -> "LANCER                    ▼";
+                case SPANISH -> "INICIAR                    ▼";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "AVVIA                    ▼";
+                case ROMANSH -> "AVVIAR                    ▼";
+                case PORTUGUESE -> "INICIAR                    ▼";
+                case DUTCH -> "STARTEN                    ▼";
+                case TURKISH -> "BAŞLAT                    ▼";
+                case POLISH -> "URUCHOM                    ▼";
+                case SWEDISH -> "STARTA                    ▼";
+                case DANISH, NORWEGIAN -> "START                    ▼";
+                case FINNISH -> "KÄYNNISTÄ                    ▼";
+            };
+
+            case "Sprache ändern" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "Sprache ändern";
+                case ENGLISH -> "Change language";
+                case FRENCH, FRENCH_SWITZERLAND -> "Changer de langue";
+                case SPANISH -> "Cambiar idioma";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "Cambia lingua";
+                case ROMANSH -> "Midar la lingua";
+                case PORTUGUESE -> "Mudar idioma";
+                case DUTCH -> "Taal wijzigen";
+                case TURKISH -> "Dili değiştir";
+                case POLISH -> "Zmień język";
+                case SWEDISH -> "Byt språk";
+                case DANISH -> "Skift sprog";
+                case NORWEGIAN -> "Bytt språk";
+                case FINNISH -> "Vaihda kieli";
+            };
+
+            case "Wähle die Sprache aus, die im Levar Client verwendet werden soll." ->
+                    switch (currentLanguage) {
+                        case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND ->
+                                "Wähle die Sprache aus, die im Levar Client verwendet werden soll.";
+                        case ENGLISH ->
+                                "Choose the language you want to use in Levar Client.";
+                        case FRENCH, FRENCH_SWITZERLAND ->
+                                "Choisis la langue à utiliser dans Levar Client.";
+                        case SPANISH ->
+                                "Elige el idioma que quieres usar en Levar Client.";
+                        case ITALIAN, ITALIAN_SWITZERLAND ->
+                                "Scegli la lingua da usare in Levar Client.";
+                        case ROMANSH ->
+                                "Tscherna la lingua che ti vuls duvrar en Levar Client.";
+                        case PORTUGUESE ->
+                                "Escolhe o idioma que queres usar no Levar Client.";
+                        case DUTCH ->
+                                "Kies de taal die je wilt gebruiken in Levar Client.";
+                        case TURKISH ->
+                                "Levar Client'ta kullanmak istediğin dili seç.";
+                        case POLISH ->
+                                "Wybierz język, którego chcesz używać w Levar Client.";
+                        case SWEDISH ->
+                                "Välj språket du vill använda i Levar Client.";
+                        case DANISH ->
+                                "Vælg det sprog, du vil bruge i Levar Client.";
+                        case NORWEGIAN ->
+                                "Velg språket du vil bruke i Levar Client.";
+                        case FINNISH ->
+                                "Valitse kieli, jota haluat käyttää Levar Clientissä.";
+                    };
+
+            case "Sprache auswählen" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "Sprache auswählen";
+                case ENGLISH -> "Choose language";
+                case FRENCH, FRENCH_SWITZERLAND -> "Choisir la langue";
+                case SPANISH -> "Elegir idioma";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "Scegli lingua";
+                case ROMANSH -> "Tscherner la lingua";
+                case PORTUGUESE -> "Escolher idioma";
+                case DUTCH -> "Taal kiezen";
+                case TURKISH -> "Dil seç";
+                case POLISH -> "Wybierz język";
+                case SWEDISH -> "Välj språk";
+                case DANISH -> "Vælg sprog";
+                case NORWEGIAN -> "Velg språk";
+                case FINNISH -> "Valitse kieli";
+            };
+
+            case "Ausgewählte Sprache" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "Ausgewählte Sprache";
+                case ENGLISH -> "Selected language";
+                case FRENCH, FRENCH_SWITZERLAND -> "Langue sélectionnée";
+                case SPANISH -> "Idioma seleccionado";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "Lingua selezionata";
+                case ROMANSH -> "Lingua tschernida";
+                case PORTUGUESE -> "Idioma selecionado";
+                case DUTCH -> "Geselecteerde taal";
+                case TURKISH -> "Seçilen dil";
+                case POLISH -> "Wybrany język";
+                case SWEDISH -> "Valt språk";
+                case DANISH -> "Valgt sprog";
+                case NORWEGIAN -> "Valgt språk";
+                case FINNISH -> "Valittu kieli";
+            };
+
+            case "Abbrechen" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "Abbrechen";
+                case ENGLISH -> "Cancel";
+                case FRENCH, FRENCH_SWITZERLAND -> "Annuler";
+                case SPANISH -> "Cancelar";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "Annulla";
+                case ROMANSH -> "Interrumper";
+                case PORTUGUESE -> "Cancelar";
+                case DUTCH -> "Annuleren";
+                case TURKISH -> "İptal";
+                case POLISH -> "Anuluj";
+                case SWEDISH -> "Avbryt";
+                case DANISH -> "Annuller";
+                case NORWEGIAN -> "Avbryt";
+                case FINNISH -> "Peruuta";
+            };
+
+            case "SPIELEN" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "SPIELEN";
+                case ENGLISH -> "PLAY";
+                case FRENCH, FRENCH_SWITZERLAND -> "JOUER";
+                case SPANISH -> "JUGAR";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "GIOCA";
+                case ROMANSH -> "GIOGA";
+                case PORTUGUESE -> "JOGAR";
+                case DUTCH -> "SPELEN";
+                case TURKISH -> "OYNA";
+                case POLISH -> "GRAJ";
+                case SWEDISH -> "SPELA";
+                case DANISH -> "SPIL";
+                case NORWEGIAN -> "SPILL";
+                case FINNISH -> "PELAA";
+            };
+
+            case "PROFIL" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "PROFIL";
+                case ENGLISH -> "PROFILE";
+                case FRENCH, FRENCH_SWITZERLAND -> "PROFIL";
+                case SPANISH -> "PERFIL";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "PROFILO";
+                case ROMANSH -> "PROFIL";
+                case PORTUGUESE -> "PERFIL";
+                case DUTCH -> "PROFIEL";
+                case TURKISH -> "PROFİL";
+                case POLISH -> "PROFIL";
+                case SWEDISH -> "PROFIL";
+                case DANISH -> "PROFIL";
+                case NORWEGIAN -> "PROFIL";
+                case FINNISH -> "PROFIILI";
+            };
+
+            case "SPRACHEN" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "SPRACHEN";
+                case ENGLISH -> "LANGUAGES";
+                case FRENCH, FRENCH_SWITZERLAND -> "LANGUES";
+                case SPANISH -> "IDIOMAS";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "LINGUE";
+                case ROMANSH -> "LINGUAS";
+                case PORTUGUESE -> "IDIOMAS";
+                case DUTCH -> "TALEN";
+                case TURKISH -> "DİLLER";
+                case POLISH -> "JĘZYKI";
+                case SWEDISH -> "SPRÅK";
+                case DANISH -> "SPROG";
+                case NORWEGIAN -> "SPRÅK";
+                case FINNISH -> "KIELET";
+            };
+
+            case "EINSTELLUNGEN" -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "EINSTELLUNGEN";
+                case ENGLISH -> "SETTINGS";
+                case FRENCH, FRENCH_SWITZERLAND -> "PARAMÈTRES";
+                case SPANISH -> "AJUSTES";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "IMPOSTAZIONI";
+                case ROMANSH -> "IMPOSTAZIUNS";
+                case PORTUGUESE -> "DEFINIÇÕES";
+                case DUTCH -> "INSTELLINGEN";
+                case TURKISH -> "AYARLAR";
+                case POLISH -> "USTAWIENIA";
+                case SWEDISH -> "INSTÄLLNINGAR";
+                case DANISH -> "INDSTILLINGER";
+                case NORWEGIAN -> "INNSTILLINGER";
+                case FINNISH -> "ASETUKSET";
+            };
+
+            default -> english;
+        };
+
+        if (currentLanguage == Language.GERMAN_SWITZERLAND) {
+            result = result.replace("ß", "ss");
+        }
+
+        return result;
+    }
+
+    private void setLanguage(Language language) {
+        if (language == null) return;
+
+        currentLanguage = language;
+        updateInterfaceLanguage();
+    }
+
+    private void createLanguageOverlay() {
+        languageOverlay = new StackPane();
+        languageOverlay.setAlignment(Pos.TOP_LEFT);
+        languageOverlay.setStyle("-fx-background-color: #16052d;");
+
+        languageOverlay.setVisible(false);
+        languageOverlay.setManaged(false);
+        languageOverlay.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+
+        VBox window = new VBox(16);
+        window.setAlignment(Pos.CENTER_LEFT);
+        window.setPadding(new Insets(25, 30, 24, 30));
+        window.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        window.prefWidthProperty().bind(languageOverlay.widthProperty());
+        window.prefHeightProperty().bind(languageOverlay.heightProperty());
+
+        window.setStyle(
+                "-fx-background-color: #1b0835;" +
+                        "-fx-border-color: #a45bff;" +
+                        "-fx-border-width: 2px;" +
+                        "-fx-effect: dropshadow(gaussian, rgba(0,0,0,0.8), 30, 0.4, 0, 8);"
+        );
+
+        languageHeading = smallCapsLabel(
+                translate("Sprache ändern", "Change language"),
+                27, Color.WHITE
+        );
+
+        languageHeading.setMaxWidth(Double.MAX_VALUE);
+
+        languageInformation = smallCapsLabel(
+                translate(
+                        "Wähle die Sprache aus, die im Levar Client verwendet werden soll.",
+                        "Choose the language you want to use in Levar Client."
+                ),
+                14, Color.web("#d0b4ff")
+        );
+
+        languageInformation.setWrapText(true);
+        languageInformation.setMaxWidth(Double.MAX_VALUE);
+
+        HBox selectionArea = new HBox(18);
+        selectionArea.setAlignment(Pos.CENTER_LEFT);
+        selectionArea.setPadding(new Insets(8, 0, 4, 0));
+
+        VBox selectionBox = new VBox(10);
+        selectionBox.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(selectionBox, Priority.ALWAYS);
+
+        languageLabel = smallCapsLabel(
+                translate("Sprache auswählen", "Choose language"),
+                15, Color.web("#e8d7ff")
+        );
+
+        languageSelector = new ComboBox<>();
+        languageSelector.getItems().addAll(Language.values());
+        languageSelector.setValue(currentLanguage);
+        languageSelector.setMaxWidth(Double.MAX_VALUE);
+        languageSelector.setPrefHeight(48);
+        languageSelector.setMinHeight(48);
+
+        languageSelector.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(Language language) {
+                return language == null ? "" : languageDisplay(language);
+            }
+
+            @Override
+            public Language fromString(String value) {
+                if (value == null) return currentLanguage;
+
+                for (Language language : Language.values()) {
+                    if (languageDisplay(language).equals(value)) {
+                        return language;
+                    }
+                }
+
+                return currentLanguage;
+            }
+        });
+
+        languageSelector.setStyle(
+                "-fx-background-color: #32145a;" +
+                        "-fx-border-color: #a45bff;" +
+                        "-fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 0;" +
+                        "-fx-border-radius: 0;" +
+                        "-fx-font-size: 15px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';"
+        );
+
+        languageSelector.setButtonCell(new ListCell<>() {
+            @Override
+            protected void updateItem(Language item, boolean empty) {
+                super.updateItem(item, empty);
+
+                if (empty || item == null) {
+                    setText(null);
+                } else {
+                    setText(languageDisplay(item));
+                    setTextFill(Color.WHITE);
+                }
+
+                setStyle(
+                        "-fx-background-color: #32145a;" +
+                                "-fx-text-fill: white;" +
+                                "-fx-font-family: '" + uiFontFamily + "';" +
+                                "-fx-font-size: 15px;"
+                );
+            }
+        });
+
+        languageSelector.setCellFactory(list -> new ListCell<>() {
+            private void refreshCellStyle() {
+                if (isEmpty() || getItem() == null) {
+                    setStyle("-fx-background-color: #32145a;");
+                    return;
+                }
+
+                String backgroundColor = isHover()
+                        ? "#8548c5"
+                        : isSelected() ? "#60318f" : "#32145a";
+
+                setStyle(
+                        "-fx-background-color: " + backgroundColor + ";" +
+                                "-fx-text-fill: white;" +
+                                "-fx-padding: 13px 16px;" +
+                                "-fx-border-color: transparent transparent rgba(210,170,255,0.15) transparent;" +
+                                "-fx-font-family: '" + uiFontFamily + "';" +
+                                "-fx-font-size: 15px;"
+                );
+            }
+
+            {
+                setPrefHeight(48);
+                setMinHeight(48);
+
+                hoverProperty().addListener((obs, oldValue, newValue) ->
+                        refreshCellStyle()
+                );
+
+                selectedProperty().addListener((obs, oldValue, newValue) ->
+                        refreshCellStyle()
+                );
+            }
+
+            @Override
+            protected void updateItem(Language item, boolean empty) {
+                super.updateItem(item, empty);
+
+                if (empty || item == null) {
+                    setText(null);
+                    setGraphic(null);
+                } else {
+                    setText(languageDisplay(item));
+                    setTextFill(Color.WHITE);
+                }
+
+                refreshCellStyle();
+            }
+        });
+
+        languageSelector.setOnAction(e ->
+                updateSelectedLanguagePreview()
+        );
+
+        selectionBox.getChildren().addAll(
+                languageLabel,
+                languageSelector
+        );
+
+        VBox previewBox = new VBox(10);
+        previewBox.setAlignment(Pos.CENTER_LEFT);
+        previewBox.setMinWidth(190);
+        previewBox.setPrefWidth(190);
+
+        Label previewHeading = smallCapsLabel(
+                translate("Ausgewählte Sprache", "Selected language"),
+                15, Color.web("#e8d7ff")
+        );
+
+        StackPane previewContainer = new StackPane();
+        previewContainer.setAlignment(Pos.CENTER_LEFT);
+        previewContainer.setPadding(new Insets(0, 14, 0, 14));
+        previewContainer.setPrefHeight(48);
+        previewContainer.setMinHeight(48);
+
+        previewContainer.setStyle(
+                "-fx-background-color: #32145a;" +
+                        "-fx-border-color: #a45bff;" +
+                        "-fx-border-width: 1.5px;"
+        );
+
+        selectedLanguageValue = smallCapsLabel(
+                languageName(currentLanguage),
+                16, Color.WHITE
+        );
+
+        selectedLanguageValue.setAlignment(Pos.CENTER_LEFT);
+        previewContainer.getChildren().add(selectedLanguageValue);
+
+        previewBox.getChildren().addAll(
+                previewHeading,
+                previewContainer
+        );
+
+        selectionArea.getChildren().addAll(
+                selectionBox,
+                previewBox
+        );
+
+        HBox buttons = new HBox(12);
+        buttons.setAlignment(Pos.CENTER_RIGHT);
+        buttons.setPadding(new Insets(8, 0, 0, 0));
+
+        Button okButton = new Button("OK");
+
+        cancelLanguageButton = new Button(
+                translate("Abbrechen", "Cancel")
+        );
+
+        String normalButtonStyle =
+                "-fx-background-color: #7132b8;" +
+                        "-fx-text-fill: white;" +
+                        "-fx-font-size: 14px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-border-color: #c18aff;" +
+                        "-fx-border-width: 1px;" +
+                        "-fx-background-radius: 0;" +
+                        "-fx-border-radius: 0;" +
+                        "-fx-cursor: hand;" +
+                        "-fx-padding: 10px 24px;";
+
+        String hoverButtonStyle =
+                "-fx-background-color: #914ce0;" +
+                        "-fx-text-fill: white;" +
+                        "-fx-font-size: 14px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-border-color: white;" +
+                        "-fx-border-width: 1px;" +
+                        "-fx-background-radius: 0;" +
+                        "-fx-border-radius: 0;" +
+                        "-fx-cursor: hand;" +
+                        "-fx-padding: 10px 24px;";
+
+        okButton.setStyle(normalButtonStyle);
+        cancelLanguageButton.setStyle(normalButtonStyle);
+
+        okButton.setOnMouseEntered(e ->
+                okButton.setStyle(hoverButtonStyle)
+        );
+
+        okButton.setOnMouseExited(e ->
+                okButton.setStyle(normalButtonStyle)
+        );
+
+        cancelLanguageButton.setOnMouseEntered(e ->
+                cancelLanguageButton.setStyle(hoverButtonStyle)
+        );
+
+        cancelLanguageButton.setOnMouseExited(e ->
+                cancelLanguageButton.setStyle(normalButtonStyle)
+        );
+
+        okButton.setOnAction(e -> {
+            Language selected = languageSelector.getValue();
+
+            if (selected != null) {
+                setLanguage(selected);
+            }
+
+            closeLanguageOverlay();
+        });
+
+        cancelLanguageButton.setOnAction(e ->
+                closeLanguageOverlay()
+        );
+
+        buttons.getChildren().addAll(
+                cancelLanguageButton,
+                okButton
+        );
+
+        window.getChildren().addAll(
+                languageHeading,
+                languageInformation,
+                selectionArea,
+                buttons
+        );
+
+        languageOverlay.getChildren().add(window);
+
+        languageOverlay.setOnMouseClicked(e -> {
+            if (e.getTarget() == languageOverlay) {
+                closeLanguageOverlay();
+            }
+        });
+    }
+
+    private void updateSelectedLanguagePreview() {
+        if (selectedLanguageValue == null || languageSelector == null) {
+            return;
+        }
+
+        Language selected = languageSelector.getValue();
+
+        selectedLanguageValue.setGraphic(
+                smallCaps(
+                        languageName(selected),
+                        16,
+                        Color.WHITE
+                )
+        );
+    }
+
+    private void openLanguageOverlay() {
+        languageSelector.setValue(currentLanguage);
+        updateSelectedLanguagePreview();
+
+        skinsOverlay.setVisible(false);
+        skinsOverlay.setManaged(false);
+        modsOverlay.setVisible(false);
+        modsOverlay.setManaged(false);
+        languageOverlay.setVisible(true);
+        languageOverlay.setManaged(true);
+        languageOverlay.toFront();
+    }
+
+    private void closeLanguageOverlay() {
+        languageOverlay.setVisible(false);
+        languageOverlay.setManaged(false);
+    }
+
+    private void updateInterfaceLanguage() {
+        brand.setGraphic(
+                smallCaps("LEVAR CLIENT", 30, Color.WHITE)
+        );
+
+        version.setGraphic(
+                smallCaps("v1.0", 17, Color.web("#d0b4ff"))
+        );
+
+        instance.setGraphic(
+                smallCaps(
+                        translate("▣  1 INSTANZ", "▣  1 INSTANCE"),
+                        18, Color.web("#eee0ff")
+                )
+        );
+
+        player.setGraphic(
+                smallCaps(
+                        translate("＋  ACCOUNT ADDEN", "＋  ADD ACCOUNT"),
+                        16, Color.WHITE
+                )
+        );
+
+        playerName.setGraphic(
+                smallCaps(
+                        translate("⚡ Spieler", "⚡ Player"),
+                        55, Color.WHITE
+                )
+        );
+
+        server.setGraphic(
+                smallCaps("LEVAR CLIENT", 18, Color.web("#e0caff"))
+        );
+
+        launch.setGraphic(
+                smallCaps(
+                        translate("STARTEN                    ▼", "LAUNCH                    ▼"),
+                        31, Color.WHITE
+                )
+        );
+
+        updateSelectedProfileLabel();
+        selectedVersion.setGraphic(
+                smallCaps(selectedVersion.getText(), 18, Color.web("#e0caff"))
+        );
+
+        if (languageHeading != null) {
+            languageHeading.setGraphic(
+                    smallCaps(
+                            translate("Sprache ändern", "Change language"),
+                            27, Color.WHITE
+                    )
+            );
+        }
+
+        if (languageInformation != null) {
+            languageInformation.setGraphic(
+                    smallCaps(
+                            translate(
+                                    "Wähle die Sprache aus, die im Levar Client verwendet werden soll.",
+                                    "Choose the language you want to use in Levar Client."
+                            ),
+                            14, Color.web("#d0b4ff")
+                    )
+            );
+        }
+
+        if (languageLabel != null) {
+            languageLabel.setGraphic(
+                    smallCaps(
+                            translate("Sprache auswählen", "Choose language"),
+                            15, Color.web("#e8d7ff")
+                    )
+            );
+        }
+
+        if (cancelLanguageButton != null) {
+            cancelLanguageButton.setText(
+                    translate("Abbrechen", "Cancel")
+            );
+        }
+
+        updateNavigationLanguage();
+    }
+
+    private void updateNavigationLanguage() {
+        String[] names = {
+                translate("SPIELEN", "PLAY"),
+                translate("PROFIL", "PROFILE"),
+                "MODS",
+                "SKINS",
+                "COSMETICS",
+                translate("SPRACHEN", "LANGUAGES"),
+                translate("EINSTELLUNGEN", "SETTINGS")
+        };
+
+        String[] ids = {
+                "PLAY",
+                "PROFILE",
+                "MODS",
+                "SKINS",
+                "COSMETICS",
+                "LANGUAGES",
+                "SETTINGS"
+        };
+
+        navigation.getChildren().clear();
+
+        for (int i = 0; i < ids.length; i++) {
+            navigation.getChildren().add(
+                    nav(ids[i], names[i])
+            );
+        }
+    }
+
+    private Font uiFont(double size) {
+        return Font.font(uiFontFamily, size);
+    }
+
+    private TextFlow smallCaps(
+            String input,
+            double size,
+            Color color
+    ) {
+        TextFlow flow = new TextFlow();
+        flow.setTextAlignment(TextAlignment.CENTER);
+
+        Text text = new Text(input);
+        text.setFont(uiFont(size));
+        text.setFill(color);
+
+        flow.getChildren().add(text);
+        return flow;
+    }
+
+    private Label smallCapsLabel(
+            String input,
+            double size,
+            Color color
+    ) {
+        Label label = new Label();
+
+        label.setGraphic(smallCaps(input, size, color));
+        label.setContentDisplay(
+                javafx.scene.control.ContentDisplay.GRAPHIC_ONLY
+        );
+        label.setAlignment(Pos.CENTER_LEFT);
+
+        return label;
+    }
+
+    private static class Star {
+        double x, y, size, phase, speed;
+
+        Star(double x, double y, double size, double phase, double speed) {
+            this.x = x;
+            this.y = y;
+            this.size = size;
+            this.phase = phase;
+            this.speed = speed;
+        }
+    }
+
+    private static class Meteor {
+        double startX, startY;
+        double speedX, speedY;
+        double curveAmplitude;
+        double curveFrequency;
+        double phase;
+        double age;
+        double duration;
+        double tailDuration;
+        double opacity;
+        double headSize;
+
+        Meteor(
+                double startX, double startY,
+                double speedX, double speedY,
+                double curveAmplitude, double curveFrequency,
+                double phase, double duration,
+                double tailDuration, double opacity,
+                double headSize
+        ) {
+            this.startX = startX;
+            this.startY = startY;
+            this.speedX = speedX;
+            this.speedY = speedY;
+            this.curveAmplitude = curveAmplitude;
+            this.curveFrequency = curveFrequency;
+            this.phase = phase;
+            this.duration = duration;
+            this.tailDuration = tailDuration;
+            this.opacity = opacity;
+            this.headSize = headSize;
+        }
+    }
+
+    private static class Petal {
+        double x, y;
+        double velocityX, velocityY;
+        double rotation, rotationSpeed;
+        double size;
+        double phase;
+        double opacity;
+        double sway;
+
+        Petal(
+                double x, double y,
+                double velocityX, double velocityY,
+                double rotation, double rotationSpeed,
+                double size, double phase,
+                double opacity, double sway
+        ) {
+            this.x = x;
+            this.y = y;
+            this.velocityX = velocityX;
+            this.velocityY = velocityY;
+            this.rotation = rotation;
+            this.rotationSpeed = rotationSpeed;
+            this.size = size;
+            this.phase = phase;
+            this.opacity = opacity;
+            this.sway = sway;
+        }
+    }
+
+    @Override
+    public void start(Stage stage) {
+        this.primaryStage = stage;
+        var fontUrl = getClass().getResource("/fonts/smallcaps.ttf");
+
+        if (fontUrl != null) {
+            Font loaded = Font.loadFont(fontUrl.toExternalForm(), 14);
+
+            if (loaded != null) {
+                uiFontFamily = loaded.getFamily();
+                System.out.println(
+                        "SmallCaps-Schrift erfolgreich geladen: " + uiFontFamily
+                );
+            } else {
+                System.out.println(
+                        "FEHLER: smallcaps.ttf konnte nicht geladen werden!"
+                );
+            }
+        } else {
+            System.out.println(
+                    "FEHLER: /fonts/smallcaps.ttf nicht gefunden!"
+            );
+        }
+
+        initializeSkinStorage();
+        initializeLauncherProfiles();
+
+        appRoot = new StackPane();
+        appRoot.setStyle("-fx-background-color: #16052d;");
+
+        var imageStream = getClass().getResourceAsStream(
+                "/images/levar-background.png"
+        );
+
+        if (imageStream == null) {
+            throw new IllegalStateException(
+                    "Hintergrundbild nicht gefunden: /images/levar-background.png"
+            );
+        }
+
+        Image backgroundImage = new Image(imageStream);
+        ImageView background = new ImageView(backgroundImage);
+
+        background.setPreserveRatio(false);
+        background.fitWidthProperty().bind(appRoot.widthProperty());
+        background.fitHeightProperty().bind(appRoot.heightProperty());
+
+        Canvas animationCanvas = new Canvas();
+        animationCanvas.widthProperty().bind(appRoot.widthProperty());
+        animationCanvas.heightProperty().bind(appRoot.heightProperty());
+
+        BorderPane ui = new BorderPane();
+        ui.setStyle("-fx-background-color: transparent;");
+
+        appRoot.getChildren().addAll(
+                background,
+                animationCanvas,
+                ui
+        );
+
+        HBox topbar = new HBox(7);
+        topbar.setAlignment(Pos.CENTER_LEFT);
+        topbar.setPadding(new Insets(8, 14, 8, 20));
+        topbar.setPrefHeight(96);
+        topbar.setMinHeight(96);
+
+        topbar.setStyle(
+                "-fx-background-color: rgba(18, 4, 48, 0.78);" +
+                        "-fx-border-color: rgba(180, 100, 255, 0.65);" +
+                        "-fx-border-width: 0 0 1px 0;"
+        );
+
+        brand = smallCapsLabel("LEVAR CLIENT", 30, Color.WHITE);
+        version = smallCapsLabel("v1.0", 17, Color.web("#d0b4ff"));
+
+        VBox brandBox = new VBox(2, brand, version);
+        brandBox.setAlignment(Pos.CENTER_LEFT);
+        brandBox.setMinWidth(190);
+        brandBox.setPrefWidth(190);
+
+        navigation = new HBox(4);
+        navigation.setAlignment(Pos.CENTER);
+
+        instance = smallCapsLabel(
+                "▣  1 INSTANZ", 18, Color.web("#eee0ff")
+        );
+
+        instance.setAlignment(Pos.CENTER);
+        instance.setMinHeight(52);
+        instance.setPrefHeight(52);
+        instance.setPadding(new Insets(0, 10, 0, 10));
+        instance.setStyle(
+                "-fx-background-color: rgba(65, 25, 120, 0.8);" +
+                        "-fx-border-color: #a45bff;"
+        );
+
+        player = new Button("＋  ACCOUNT ADDEN");
+        player.setAlignment(Pos.CENTER);
+        player.setMinHeight(58);
+        player.setPrefHeight(58);
+        player.setPadding(new Insets(0, 20, 0, 20));
+        player.setStyle(primaryButtonStyle(false));
+        player.setOnMouseEntered(event -> player.setStyle(primaryButtonStyle(true)));
+        player.setOnMouseExited(event -> player.setStyle(primaryButtonStyle(false)));
+        player.setOnAction(event -> showAccountDialog());
+
+        updateNavigationLanguage();
+
+        Region topSpace = new Region();
+        HBox.setHgrow(topSpace, Priority.ALWAYS);
+
+        topbar.getChildren().addAll(
+                brandBox, navigation, topSpace, instance, player
+        );
+
+        ui.setTop(topbar);
+
+        VBox characterArea = new VBox(4);
+        characterArea.setAlignment(Pos.CENTER);
+        characterArea.setPadding(new Insets(10, 20, 10, 20));
+
+        playerName = new Label();
+        playerName.setGraphic(
+                smallCaps("⚡ Spieler", 55, Color.WHITE)
+        );
+
+        playerName.setContentDisplay(
+                javafx.scene.control.ContentDisplay.GRAPHIC_ONLY
+        );
+
+        mainSkinPreview = createSkinCanvas(360, 500);
+        double[] mainSkinRotation = {-12};
+        double[] mainDragStartX = {0};
+        double[] mainDragStartRotation = {0};
+        boolean[] mainDragging = {false};
+
+        mainSkinPreview.setOnMousePressed(e -> {
+            if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY) return;
+            mainDragging[0] = true;
+            mainDragStartX[0] = e.getSceneX();
+            mainDragStartRotation[0] = mainSkinRotation[0];
+            mainSkinPreview.setCursor(javafx.scene.Cursor.CLOSED_HAND);
+            e.consume();
+        });
+
+        mainSkinPreview.setOnMouseDragged(e -> {
+            if (!mainDragging[0]) return;
+            mainSkinRotation[0] = mainDragStartRotation[0] +
+                    (e.getSceneX() - mainDragStartX[0]) * 0.8;
+            mainSkinPreview.setRotation(mainSkinRotation[0]);
+            e.consume();
+        });
+
+        mainSkinPreview.setOnMouseReleased(e -> {
+            mainDragging[0] = false;
+            mainSkinPreview.setCursor(javafx.scene.Cursor.OPEN_HAND);
+            e.consume();
+        });
+
+        mainSkinPreview.setOnMouseExited(e -> {
+            if (!mainDragging[0]) mainSkinPreview.setCursor(javafx.scene.Cursor.OPEN_HAND);
+        });
+        mainSkinPreview.setCursor(javafx.scene.Cursor.OPEN_HAND);
+
+        StackPane characterContainer = new StackPane();
+        characterContainer.setAlignment(Pos.CENTER);
+
+        mainSkinPlaceholder = new Label("♟");
+        mainSkinPlaceholder.setFont(uiFont(247));
+        mainSkinPlaceholder.setStyle(
+                "-fx-text-fill: #eee0ff;" +
+                        "-fx-effect: dropshadow(gaussian, #a45bff, 25, 0.5, 0, 0);"
+        );
+
+        characterContainer.getChildren().addAll(
+                mainSkinPlaceholder,
+                mainSkinPreview
+        );
+
+        mainSkinPreview.setVisible(false);
+
+        server = smallCapsLabel(
+                "LEVAR CLIENT", 18, Color.web("#e0caff")
+        );
+
+        launch = new Button();
+
+        launch.setGraphic(
+                smallCaps("STARTEN                    ▼", 31, Color.WHITE)
+        );
+
+        launch.setContentDisplay(
+                javafx.scene.control.ContentDisplay.GRAPHIC_ONLY
+        );
+
+        launch.setPrefSize(350, 78);
+
+        launch.setStyle(primaryButtonStyle(false));
+        launch.setOnMouseEntered(event -> launch.setStyle(primaryButtonStyle(true)));
+        launch.setOnMouseExited(event -> launch.setStyle(primaryButtonStyle(false)));
+        launch.setOnAction(event -> handlePlayRequest());
+
+        selectedVersion = smallCapsLabel(
+                "LEVAR CLIENT 1.21.10", 18, Color.web("#e0caff")
+        );
+        updateSelectedProfileLabel();
+
+        VBox launchArea = new VBox(0, launch, selectedVersion);
+        launchArea.setAlignment(Pos.CENTER);
+
+        characterArea.getChildren().addAll(
+                playerName,
+                characterContainer,
+                launchArea,
+                server
+        );
+
+        createLanguageOverlay();
+        createSkinsOverlay();
+        createModsOverlay();
+
+        StackPane contentArea = new StackPane();
+        contentArea.setMinSize(0, 0);
+        contentArea.getChildren().addAll(
+                characterArea,
+                languageOverlay,
+                skinsOverlay,
+                modsOverlay
+        );
+        ui.setCenter(contentArea);
+
+        updateMainSkinPreview();
+
+        initializeStars();
+        initializeMeteors();
+        initializePetals();
+
+        startBackgroundAnimation(animationCanvas);
+
+        Scene scene = new Scene(appRoot, 1659, 890);
+
+        stage.setTitle("Levar Client");
+        stage.setMinWidth(1350);
+        stage.setMinHeight(650);
+        stage.setScene(scene);
+        stage.show();
+    }
+
+    private void initializeStars() {
+        stars.clear();
+
+        for (int i = 0; i < 220; i++) {
+            double x;
+            double y;
+
+            do {
+                x = random.nextDouble();
+                y = random.nextDouble() * 0.59;
+            } while (isMoonArea(x, y));
+
+            stars.add(new Star(
+                    x, y,
+                    0.7 + random.nextDouble() * 1.8,
+                    random.nextDouble() * Math.PI * 2,
+                    0.18 + random.nextDouble() * 0.75
+            ));
+        }
+    }
+
+    private boolean isMoonArea(double x, double y) {
+        return x > 0.075 && x < 0.145 &&
+                y > 0.075 && y < 0.19;
+    }
+
+    private void initializeMeteors() {
+        meteors.clear();
+
+        for (int i = 0; i < 5; i++) {
+            Meteor meteor = createMeteor(
+                    random.nextDouble(),
+                    random.nextDouble() * SKY_BOTTOM
+            );
+
+            meteor.age = random.nextDouble() * 2.0;
+            meteors.add(meteor);
+        }
+    }
+
+    private Meteor createMeteor(double x, double y) {
+        double direction = random.nextBoolean() ? 1.0 : -1.0;
+
+        double speedX = direction * (0.075 + random.nextDouble() * 0.075);
+        double speedY = 0.14 + random.nextDouble() * 0.075;
+
+        return new Meteor(
+                x, y, speedX, speedY,
+                0.025 + random.nextDouble() * 0.045,
+                1.5 + random.nextDouble() * 1.4,
+                random.nextDouble() * Math.PI * 2,
+                4.5 + random.nextDouble() * 3.0,
+                0.45 + random.nextDouble() * 0.25,
+                0.75 + random.nextDouble() * 0.25,
+                2.5 + random.nextDouble() * 2.0
+        );
+    }
+
+    private Point2D meteorPosition(
+            Meteor meteor, double time, double width, double height
+    ) {
+        double curveX = meteor.curveAmplitude *
+                (Math.sin(time * meteor.curveFrequency + meteor.phase)
+                        - Math.sin(meteor.phase));
+
+        double normalizedX = meteor.startX + meteor.speedX * time + curveX;
+        double normalizedY = meteor.startY + meteor.speedY * time;
+
+        return new Point2D(normalizedX * width, normalizedY * height);
+    }
+
+    private void initializePetals() {
+        petals.clear();
+
+        for (int i = 0; i < 35; i++) {
+            Petal petal = createPetal();
+            petal.y = random.nextDouble() * 0.65;
+            petals.add(petal);
+        }
+    }
+
+    private Petal createPetal() {
+        boolean rightTree = random.nextBoolean();
+
+        double x;
+        double y;
+
+        if (rightTree) {
+            x = 0.73 + random.nextDouble() * 0.25;
+            y = 0.04 + random.nextDouble() * 0.34;
+        } else {
+            x = random.nextDouble() * 0.24;
+            y = 0.20 + random.nextDouble() * 0.35;
+        }
+
+        return new Petal(
+                x, y,
+                (random.nextDouble() - 0.5) * 0.045,
+                0.025 + random.nextDouble() * 0.045,
+                random.nextDouble() * 360,
+                (random.nextDouble() - 0.5) * 100,
+                3.5 + random.nextDouble() * 5.0,
+                random.nextDouble() * Math.PI * 2,
+                0.65 + random.nextDouble() * 0.35,
+                0.012 + random.nextDouble() * 0.025
+        );
+    }
+
+    private void startBackgroundAnimation(Canvas canvas) {
+        GraphicsContext gc = canvas.getGraphicsContext2D();
+        final long[] lastFrame = {0};
+
+        AnimationTimer timer = new AnimationTimer() {
+            @Override
+            public void handle(long now) {
+                double width = canvas.getWidth();
+                double height = canvas.getHeight();
+
+                if (width <= 0 || height <= 0) return;
+
+                double delta = 0;
+
+                if (lastFrame[0] != 0) {
+                    delta = Math.min(
+                            (now - lastFrame[0]) / 1_000_000_000.0,
+                            0.05
+                    );
+                }
+
+                lastFrame[0] = now;
+
+                gc.clearRect(0, 0, width, height);
+
+                drawStars(gc, width, height, now);
+                updateAndDrawMeteors(gc, width, height, delta);
+                updateAndDrawPetals(gc, width, height, delta, now);
+                drawFloorLeds(gc, width, height, now);
+            }
+        };
+
+        timer.start();
+    }
+
+    private void drawStars(
+            GraphicsContext gc, double width, double height, long now
+    ) {
+        double time = now / 1_000_000_000.0;
+
+        for (Star star : stars) {
+            double wave = Math.sin(time * star.speed + star.phase);
+            double alpha = (wave + 1.0) / 2.0;
+            alpha = alpha * alpha;
+
+            double x = star.x * width;
+            double y = star.y * height;
+
+            gc.setGlobalAlpha(alpha);
+            gc.setFill(Color.WHITE);
+            gc.setEffect(new Glow(0.45));
+            gc.fillOval(x, y, star.size, star.size);
+            gc.setEffect(null);
+        }
+
+        gc.setGlobalAlpha(1.0);
+    }
+
+    private void updateAndDrawMeteors(
+            GraphicsContext gc, double width, double height, double delta
+    ) {
+        double skyLimit = height * SKY_BOTTOM;
+
+        for (Meteor meteor : meteors) {
+            meteor.age += delta;
+
+            Point2D head = meteorPosition(
+                    meteor, meteor.age, width, height
+            );
+
+            double x = head.getX();
+            double y = head.getY();
+
+            drawMeteorTrail(gc, meteor, width, height);
+            drawMeteorHead(gc, meteor, x, y);
+
+            if (y > skyLimit + 50 || x < -100 ||
+                    x > width + 100 || meteor.age > meteor.duration) {
+
+                Meteor replacement = createMeteor(
+                        random.nextDouble(),
+                        -0.05 - random.nextDouble() * 0.35
+                );
+
+                meteor.startX = replacement.startX;
+                meteor.startY = replacement.startY;
+                meteor.speedX = replacement.speedX;
+                meteor.speedY = replacement.speedY;
+                meteor.curveAmplitude = replacement.curveAmplitude;
+                meteor.curveFrequency = replacement.curveFrequency;
+                meteor.phase = replacement.phase;
+                meteor.duration = replacement.duration;
+                meteor.tailDuration = replacement.tailDuration;
+                meteor.opacity = replacement.opacity;
+                meteor.headSize = replacement.headSize;
+                meteor.age = 0;
+            }
+        }
+
+        gc.setEffect(null);
+        gc.setGlobalAlpha(1.0);
+    }
+
+    private void drawMeteorTrail(
+            GraphicsContext gc, Meteor meteor, double width, double height
+    ) {
+        int segments = 24;
+        double segmentTime = meteor.tailDuration / segments;
+
+        for (int i = 0; i < segments; i++) {
+            double headTime = meteor.age - i * segmentTime;
+            double tailTime = meteor.age - (i + 1) * segmentTime;
+
+            if (tailTime < 0) continue;
+
+            Point2D pointA = meteorPosition(
+                    meteor, headTime, width, height
+            );
+
+            Point2D pointB = meteorPosition(
+                    meteor, tailTime, width, height
+            );
+
+            double progress = (i + 0.5) / segments;
+            double fade = Math.pow(1.0 - progress, 1.45);
+            double alpha = meteor.opacity * fade;
+
+            double thickness = 0.45 + 4.8 *
+                    Math.pow(1.0 - progress, 1.25);
+
+            double x1 = pointA.getX();
+            double y1 = pointA.getY();
+            double x2 = pointB.getX();
+            double y2 = pointB.getY();
+
+            gc.setGlobalAlpha(alpha * 0.22);
+            gc.setStroke(Color.web("#bd76ff"));
+            gc.setLineWidth(thickness * 3.4);
+            gc.setLineCap(javafx.scene.shape.StrokeLineCap.ROUND);
+            gc.setEffect(new Glow(1.0));
+            gc.strokeLine(x1, y1, x2, y2);
+
+            gc.setGlobalAlpha(alpha * 0.55);
+            gc.setStroke(Color.web("#d9b8ff"));
+            gc.setLineWidth(thickness * 1.7);
+            gc.setEffect(new Glow(0.8));
+            gc.strokeLine(x1, y1, x2, y2);
+
+            gc.setGlobalAlpha(alpha * 0.95);
+            gc.setStroke(Color.WHITE);
+            gc.setLineWidth(Math.max(0.35, thickness * 0.42));
+            gc.setEffect(new Glow(0.55));
+            gc.strokeLine(x1, y1, x2, y2);
+        }
+
+        gc.setGlobalAlpha(1.0);
+        gc.setEffect(null);
+    }
+
+    private void drawMeteorHead(
+            GraphicsContext gc, Meteor meteor, double x, double y
+    ) {
+        double size = meteor.headSize;
+
+        gc.setGlobalAlpha(meteor.opacity * 0.25);
+        gc.setFill(Color.web("#a85aff"));
+        gc.setEffect(new Glow(1.0));
+        gc.fillOval(x - size * 3.2, y - size * 3.2,
+                size * 6.4, size * 6.4);
+
+        gc.setGlobalAlpha(meteor.opacity * 0.55);
+        gc.setFill(Color.web("#d5a5ff"));
+        gc.setEffect(new Glow(1.0));
+        gc.fillOval(x - size * 1.8, y - size * 1.8,
+                size * 3.6, size * 3.6);
+
+        gc.setGlobalAlpha(meteor.opacity);
+        gc.setFill(Color.WHITE);
+        gc.setEffect(new Glow(0.8));
+        gc.fillOval(x - size * 0.65, y - size * 0.65,
+                size * 1.3, size * 1.3);
+
+        gc.setEffect(null);
+        gc.setGlobalAlpha(1.0);
+    }
+
+    private void updateAndDrawPetals(
+            GraphicsContext gc, double width, double height,
+            double delta, long now
+    ) {
+        double time = now / 1_000_000_000.0;
+
+        for (Petal petal : petals) {
+            double wind = Math.sin(time * 0.8 + petal.phase) * petal.sway;
+
+            petal.velocityY += 0.012 * delta;
+            petal.x += (petal.velocityX + wind) * delta;
+            petal.y += petal.velocityY * delta;
+            petal.rotation += petal.rotationSpeed * delta;
+
+            double floatingX = Math.sin(
+                    time * 1.5 + petal.phase
+            ) * petal.sway * 0.15;
+
+            double drawX = petal.x * width + floatingX * width;
+            double drawY = petal.y * height;
+
+            drawPetal(gc, petal, drawX, drawY, time);
+
+            if (petal.y > 1.05 || petal.x < -0.1 || petal.x > 1.1) {
+                Petal replacement = createPetal();
+
+                petal.x = replacement.x;
+                petal.y = replacement.y;
+                petal.velocityX = replacement.velocityX;
+                petal.velocityY = replacement.velocityY;
+                petal.rotation = replacement.rotation;
+                petal.rotationSpeed = replacement.rotationSpeed;
+                petal.size = replacement.size;
+                petal.phase = replacement.phase;
+                petal.opacity = replacement.opacity;
+                petal.sway = replacement.sway;
+            }
+        }
+
+        gc.setGlobalAlpha(1.0);
+        gc.setEffect(null);
+    }
+
+    private void drawPetal(
+            GraphicsContext gc, Petal petal,
+            double x, double y, double time
+    ) {
+        double size = petal.size;
+
+        double shimmer = 0.85 + 0.15 *
+                Math.sin(time * 2.0 + petal.phase);
+
+        gc.save();
+        gc.translate(x, y);
+        gc.rotate(petal.rotation);
+
+        gc.setGlobalAlpha(petal.opacity * shimmer);
+        gc.setFill(Color.web("#ff9ed2"));
+        gc.setEffect(new Glow(0.65));
+
+        gc.fillOval(
+                -size * 0.55, -size * 0.95,
+                size * 1.1, size * 1.9
+        );
+
+        gc.setEffect(null);
+        gc.setFill(Color.web("#ffb5d9"));
+
+        gc.beginPath();
+        gc.moveTo(0, -size);
+
+        gc.bezierCurveTo(
+                size * 0.75, -size * 0.85,
+                size * 0.9, size * 0.15,
+                0, size
+        );
+
+        gc.bezierCurveTo(
+                -size * 0.9, size * 0.15,
+                -size * 0.75, -size * 0.85,
+                0, -size
+        );
+
+        gc.closePath();
+        gc.fill();
+
+        gc.setGlobalAlpha(petal.opacity * 0.5);
+        gc.setFill(Color.WHITE);
+        gc.fillOval(
+                -size * 0.09, -size * 0.45,
+                size * 0.18, size * 0.9
+        );
+
+        gc.restore();
+    }
+
+    private void drawFloorLeds(
+            GraphicsContext gc, double width, double height, long now
+    ) {
+        double horizon = height * 0.65;
+        double centerX = width * 0.5;
+        double time = now / 1_000_000_000.0;
+
+        for (int i = 0; i < 8; i++) {
+            double progress = (time * 0.10 + i * 0.13) % 1.0;
+
+            double y = horizon + (height - horizon) *
+                    Math.pow((i + 1) / 9.0, 2);
+
+            double x = progress * width;
+            drawLed(gc, x, y, 2.0);
+        }
+
+        for (int i = -5; i <= 5; i++) {
+            double bottomX = centerX + i * width * 0.11;
+            double progress = (time * 0.13 + (i + 5) * 0.09) % 1.0;
+
+            double x = centerX + (bottomX - centerX) * progress;
+            double y = horizon + (height - horizon) *
+                    progress * progress;
+
+            drawLed(gc, x, y, 2.2);
+        }
+
+        gc.setGlobalAlpha(1.0);
+    }
+
+    private void drawLed(
+            GraphicsContext gc, double x, double y, double size
+    ) {
+        gc.setGlobalAlpha(0.18);
+        gc.setFill(Color.web("#c45cff"));
+        gc.fillOval(
+                x - size * 2, y - size * 2,
+                size * 4, size * 4
+        );
+
+        gc.setGlobalAlpha(0.75);
+        gc.setFill(Color.WHITE);
+        gc.fillOval(
+                x - size / 2, y - size / 2,
+                size, size
+        );
+
+        gc.setGlobalAlpha(1.0);
+    }
+
+    private Button nav(String name, String displayName) {
+        String path;
+
+        switch (name) {
+            case "PLAY":
+                path = "M7 3 L21 12 L7 21 Z";
+                break;
+
+            case "PROFILE":
+                path = "M3 5 Q3 3 5 3 H19 Q21 3 21 5 V19 " +
+                        "Q21 21 19 21 H5 Q3 21 3 19 Z " +
+                        "M7 8 H11 V16 H7 Z " +
+                        "M14 8 H18 V10 H14 Z " +
+                        "M14 12 H18 V14 H14 Z";
+                break;
+
+            case "MODS":
+                path = "M3 3 H10 V10 H3 Z " +
+                        "M14 3 H21 V10 H14 Z " +
+                        "M3 14 H10 V21 H3 Z " +
+                        "M14 14 H21 V21 H14 Z";
+                break;
+
+            case "SKINS":
+                path = "M12 2 A10 10 0 1 0 12 22 " +
+                        "A10 10 0 1 0 12 2 Z " +
+                        "M8 9 A1.3 1.3 0 1 0 8 11.6 " +
+                        "A1.3 1.3 0 1 0 8 9 Z " +
+                        "M16 9 A1.3 1.3 0 1 0 16 11.6 " +
+                        "A1.3 1.3 0 1 0 16 9 Z " +
+                        "M7 14 Q12 20 17 14 Q12 17 7 14 Z";
+                break;
+
+            case "COSMETICS":
+                path = "M12 2 L15 7 L21 8 L17 13 " +
+                        "L18 20 L12 17 L6 20 L7 13 " +
+                        "L3 8 L9 7 Z";
+                break;
+
+            case "LANGUAGES":
+                path = "M3 5 H21 V19 H3 Z " +
+                        "M7 9 H17 M7 12 H14 M7 15 H11";
+                break;
+
+            case "SETTINGS":
+                path = "M10 2 H14 L15 5 L18 6 L21 5 " +
+                        "L23 9 L21 12 L21 15 L23 18 " +
+                        "L21 22 L17 21 L14 23 H10 " +
+                        "L9 20 L6 19 L3 21 L1 17 " +
+                        "L3 14 L3 11 L1 8 L3 4 L7 5 Z " +
+                        "M12 8 A4 4 0 1 0 12 16 " +
+                        "A4 4 0 1 0 12 8 Z";
+                break;
+
+            default:
+                path = "M4 4 H20 V20 H4 Z";
+        }
+
+        SVGPath icon = new SVGPath();
+        icon.setContent(path);
+        icon.setFill(Color.web("#e8d7ff"));
+        icon.setScaleX(0.85);
+        icon.setScaleY(0.85);
+
+        TextFlow text = smallCaps(
+                displayName, 17, Color.web("#e8d7ff")
+        );
+
+        text.setTextAlignment(TextAlignment.CENTER);
+
+        VBox graphic = new VBox(4, icon, text);
+        graphic.setAlignment(Pos.CENTER);
+        graphic.setMinWidth(104);
+        graphic.setPrefWidth(104);
+        graphic.setMaxWidth(104);
+
+        Button button = new Button();
+        button.setGraphic(graphic);
+
+        button.setMinSize(108, 64);
+        button.setPrefSize(108, 64);
+        button.setMaxSize(108, 64);
+
+        button.setPadding(Insets.EMPTY);
+        button.setAlignment(Pos.CENTER);
+
+        stylePrimaryButton(button);
+
+        if (name.equals("PLAY")) {
+            button.setOnAction(e -> {
+                languageOverlay.setVisible(false);
+                languageOverlay.setManaged(false);
+                skinsOverlay.setVisible(false);
+                skinsOverlay.setManaged(false);
+                modsOverlay.setVisible(false);
+                modsOverlay.setManaged(false);
+                handlePlayRequest();
+            });
+        }
+
+        if (name.equals("PROFILE")) {
+            button.setOnAction(e -> openProfileManager());
+        }
+
+        if (name.equals("LANGUAGES")) {
+            button.setOnAction(e -> openLanguageOverlay());
+        }
+
+        if (name.equals("SKINS")) {
+            button.setOnAction(e -> openSkinsOverlay());
+        }
+
+        if (name.equals("MODS")) {
+            button.setOnAction(e -> openModsOverlay());
+        }
+
+        return button;
+    }
+
+    public static void main(String[] args) {
+        launch(args);
+    }
+}
