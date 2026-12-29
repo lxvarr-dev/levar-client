@@ -42,6 +42,7 @@ import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.StringConverter;
 
+import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
 import java.io.ByteArrayInputStream;
@@ -111,6 +112,43 @@ public class Main extends Application {
     private SkinPreview mainSkinPreview;
     private Label mainSkinPlaceholder;
 
+    private StackPane profilesOverlay;
+    private VBox profilesCards;
+    private TextField profilesSearchField;
+    private ComboBox<String> profilesLoaderFilter;
+    private Label profilesCountLabel;
+    private Label profilesTotalStatLabel;
+    private Label profilesFabricStatLabel;
+    private Label profilesActiveStatLabel;
+
+    // Internes In-App Overlay zum Erstellen eines Profils (kein separates Windows-Fenster)
+    private StackPane createProfileOverlay;
+    private TextField newProfileNameField;
+    private ComboBox<String> newProfileVersionBox;
+    private String newProfileSelectedLoader = "Vanilla";
+    private Button newProfileVanillaButton;
+    private Button newProfileFabricButton;
+    private Label newProfileErrorLabel;
+    private Label newProfileVersionStatusLabel;
+    private final List<String> allMinecraftVersions = new ArrayList<>(List.of(
+            "1.21.11", "1.21.10", "1.21.9", "1.21.8", "1.21.7", "1.21.6", "1.21.5", "1.21.4", "1.21.3", "1.21.2", "1.21.1", "1.21",
+            "1.20.6", "1.20.5", "1.20.4", "1.20.3", "1.20.2", "1.20.1", "1.20",
+            "1.19.4", "1.19.3", "1.19.2", "1.19.1", "1.19",
+            "1.18.2", "1.18.1", "1.18",
+            "1.17.1", "1.17",
+            "1.16.5", "1.16.4", "1.16.3", "1.16.2", "1.16.1", "1.16",
+            "1.15.2", "1.15.1", "1.15",
+            "1.14.4", "1.14.3", "1.14.2", "1.14.1", "1.14",
+            "1.13.2", "1.13.1", "1.13",
+            "1.12.2", "1.12.1", "1.12",
+            "1.11.2", "1.11.1", "1.11",
+            "1.10.2", "1.10.1", "1.10",
+            "1.9.4", "1.9.3", "1.9.2", "1.9.1", "1.9",
+            "1.8.9", "1.8.8", "1.8.7", "1.8.6", "1.8.5", "1.8.4", "1.8.3", "1.8.2", "1.8.1", "1.8",
+            "1.7.10", "1.7.9", "1.7.8", "1.7.7", "1.7.6", "1.7.5", "1.7.4", "1.7.2"
+    ));
+    private boolean minecraftVersionsLoadedFromMojang = false;
+    private Runnable onProfileCreatedCallback;
 
     private StackPane modsOverlay;
     private VBox modsCards;
@@ -153,12 +191,17 @@ public class Main extends Application {
     private Skin editingSkin;
     private TextField editingNameField;
 
-
     private record LauncherProfile(String name, String minecraftVersion, String loader) {
         @Override
         public String toString() {
             return name + "  ·  " + minecraftVersion + "  ·  " + loader;
         }
+    }
+
+    private Path profileDirectoryFor(LauncherProfile profile) {
+        Path root = launcherDataDirectory.resolve("profiles");
+        String safeName = profile.name().replaceAll("[^a-zA-Z0-9._-]", "_");
+        return root.resolve(safeName);
     }
 
     private void initializeLauncherProfiles() {
@@ -178,6 +221,7 @@ public class Main extends Application {
                 properties.load(input);
             }
 
+            launcherProfiles.clear();
             int count = Integer.parseInt(properties.getProperty("count", "0"));
             for (int i = 0; i < count; i++) {
                 String prefix = "profile." + i + ".";
@@ -220,8 +264,7 @@ public class Main extends Application {
             Path profileRoot = launcherDataDirectory.resolve("profiles");
             Files.createDirectories(profileRoot);
             for (LauncherProfile profile : launcherProfiles) {
-                String safeName = profile.name().replaceAll("[^a-zA-Z0-9._-]", "_");
-                Path profileDirectory = profileRoot.resolve(safeName);
+                Path profileDirectory = profileDirectoryFor(profile);
                 Files.createDirectories(profileDirectory);
                 if ("Fabric".equalsIgnoreCase(profile.loader())) {
                     Files.createDirectories(profileDirectory.resolve("mods"));
@@ -249,6 +292,9 @@ public class Main extends Application {
                     selectedLauncherProfile.minecraftVersion() + " · " +
                     selectedLauncherProfile.loader().toUpperCase(Locale.ROOT));
         }
+        selectedVersion.setGraphic(
+                smallCaps(selectedVersion.getText(), 18, Color.web("#e0caff"))
+        );
     }
 
     private void attachDialogToClient(Dialog<?> dialog) {
@@ -269,11 +315,10 @@ public class Main extends Application {
         dialog.getDialogPane().setStyle(
                 "-fx-background-color: linear-gradient(to bottom right, #160923, #28103f 58%, #3b1247);" +
                         "-fx-border-color: linear-gradient(to right, #a855f7, #ec4899);" +
-                        "-fx-border-width: 1.5px; -fx-padding: 14px;"
+                        "-fx-border-width: 1.5px; -fx-padding: 14px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';"
         );
         dialog.getDialogPane().getStylesheets().clear();
-        dialog.getDialogPane().setStyle(dialog.getDialogPane().getStyle() +
-                "-fx-font-family: '" + uiFontFamily + "';");
         dialog.getDialogPane().lookupButton(ButtonType.OK);
         dialog.getDialogPane().getButtonTypes().forEach(type -> {
             Node buttonNode = dialog.getDialogPane().lookupButton(type);
@@ -300,7 +345,6 @@ public class Main extends Application {
             }
         });
     }
-
 
     private void showAccountDialog() {
         Dialog<ButtonType> dialog = new Dialog<>();
@@ -337,10 +381,6 @@ public class Main extends Application {
                         "-fx-font-weight: bold;"
         );
 
-        status.setStyle(
-                "-fx-text-fill: #d7b4ff; -fx-font-weight: bold;"
-        );
-
         Button loginButton = new Button(
                 minecraftAccountAuthenticated
                         ? "Erneut anmelden"
@@ -365,201 +405,739 @@ public class Main extends Application {
 
                     if (error != null) {
                         Throwable cause = error;
-
                         while (cause.getCause() != null) {
                             cause = cause.getCause();
                         }
-
-                        status.setText("Anmeldung fehlgeschlagen: "
-                                + cause.getMessage());
-
+                        status.setText("Anmeldung fehlgeschlagen: " + cause.getMessage());
                         loginButton.setText("Erneut versuchen");
                         return;
                     }
 
                     minecraftAccountAuthenticated = true;
                     authenticatedMinecraftName = account.name();
-
-                    status.setText(
-                            "Erfolgreich verbunden als "
-                                    + account.name()
-                    );
-
+                    status.setText("Erfolgreich verbunden als " + account.name());
                     loginButton.setText("Erneut anmelden");
                 });
             });
         });
 
-        VBox content = new VBox(
-                14,
-                explanation,
-                status,
-                loginButton
-        );
-
+        VBox content = new VBox(14, explanation, status, loginButton);
         content.setPadding(new Insets(12));
         content.setStyle("-fx-background-color: #1b0b2b;");
 
         dialog.getDialogPane().setContent(content);
         dialog.getDialogPane().setPrefWidth(520);
         dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
-
-        dialog.getDialogPane().setStyle(
-                "-fx-background-color: #1b0b2b;" +
-                        "-fx-border-color: #a45bff;"
-        );
-
         styleLevarDialog(dialog);
         dialog.showAndWait();
     }
 
+    private void createProfilesOverlay() {
+        profilesOverlay = new StackPane();
+        profilesOverlay.setAlignment(Pos.TOP_LEFT);
+        profilesOverlay.setStyle("-fx-background-color: #16052d;");
+        profilesOverlay.setVisible(false);
+        profilesOverlay.setManaged(false);
+        profilesOverlay.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 
-    private void openProfileManager() {
-        Dialog<ButtonType> dialog = new Dialog<>();
-        attachDialogToClient(dialog);
-        dialog.setTitle("Levar Client – Profile");
-        dialog.setHeaderText("DEINE MINECRAFT-PROFILE");
-
-        ListView<LauncherProfile> profileList = new ListView<>();
-        profileList.getItems().setAll(launcherProfiles);
-        profileList.setPrefSize(560, 260);
-        profileList.setStyle(
-                "-fx-control-inner-background: #241033;" +
-                        "-fx-background-color: #241033;" +
-                        "-fx-control-inner-background-alt: #321348;" +
-                        "-fx-text-fill: white; -fx-border-color: #8b45b5;"
+        VBox window = new VBox(16);
+        window.setAlignment(Pos.TOP_LEFT);
+        window.setPadding(new Insets(25, 30, 25, 30));
+        window.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        window.prefWidthProperty().bind(profilesOverlay.widthProperty());
+        window.prefHeightProperty().bind(profilesOverlay.heightProperty());
+        window.setStyle(
+                "-fx-background-color: linear-gradient(to bottom right, #1b0835, #140529);" +
+                        "-fx-border-color: #a45bff;" +
+                        "-fx-border-width: 2px;" +
+                        "-fx-effect: dropshadow(gaussian, rgba(0,0,0,0.85), 32, 0.4, 0, 8);"
         );
-        if (selectedLauncherProfile != null) {
-            profileList.getSelectionModel().select(
-                    launcherProfiles.indexOf(selectedLauncherProfile));
-        }
+
+        HBox headingRow = new HBox(15);
+        headingRow.setAlignment(Pos.CENTER_LEFT);
+
+        VBox titleGroup = new VBox(4);
+        Label heading = smallCapsLabel("MINECRAFT-PROFILE", 29, Color.WHITE);
+        Label information = smallCapsLabel(
+                "ERSTELLE, WECHSLE UND VERWALTE DEINE INSTANZEN FÜR VANILLA UND FABRIC.",
+                13, Color.web("#cdb0ef")
+        );
+        titleGroup.getChildren().addAll(heading, information);
+        HBox.setHgrow(titleGroup, Priority.ALWAYS);
+
+        Button closeButton = new Button("×");
+        closeButton.setMinSize(42, 42);
+        closeButton.setPrefSize(42, 42);
+        closeButton.setMaxSize(42, 42);
+        String closeNormal =
+                "-fx-background-color: #a92348; -fx-text-fill: white; -fx-font-size: 27px;" +
+                        "-fx-font-weight: bold; -fx-background-radius: 8px; -fx-border-radius: 8px;" +
+                        "-fx-border-color: #e85b7d; -fx-cursor: hand;";
+        String closeHover =
+                "-fx-background-color: #ed315b; -fx-text-fill: white; -fx-font-size: 29px;" +
+                        "-fx-font-weight: bold; -fx-background-radius: 8px; -fx-border-radius: 8px;" +
+                        "-fx-border-color: white; -fx-effect: dropshadow(gaussian, #ff315e, 15, 0.5, 0, 0);" +
+                        "-fx-cursor: hand;";
+        closeButton.setStyle(closeNormal);
+        closeButton.setOnMouseEntered(e -> closeButton.setStyle(closeHover));
+        closeButton.setOnMouseExited(e -> closeButton.setStyle(closeNormal));
+        closeButton.setOnAction(e -> closeProfilesOverlay());
+
+        headingRow.getChildren().addAll(titleGroup, closeButton);
+
+        HBox statsRow = new HBox(14);
+        statsRow.setMaxWidth(Double.MAX_VALUE);
+        profilesTotalStatLabel = smallCapsLabel("0", 26, Color.WHITE);
+        profilesFabricStatLabel = smallCapsLabel("0", 26, Color.web("#d6a5ff"));
+        profilesActiveStatLabel = smallCapsLabel("KEINES", 20, Color.web("#ff9bd7"));
+
+        VBox totalCard = createProfileStatCard("PROFILE GESAMT", profilesTotalStatLabel);
+        VBox fabricCard = createProfileStatCard("FABRIC-INSTANZEN", profilesFabricStatLabel);
+        VBox activeCard = createProfileStatCard("AKTIVES PROFIL", profilesActiveStatLabel);
+        HBox.setHgrow(totalCard, Priority.ALWAYS);
+        HBox.setHgrow(fabricCard, Priority.ALWAYS);
+        HBox.setHgrow(activeCard, Priority.ALWAYS);
+        statsRow.getChildren().addAll(totalCard, fabricCard, activeCard);
+
+        HBox toolbar = new HBox(12);
+        toolbar.setAlignment(Pos.CENTER_LEFT);
+
+        profilesSearchField = new TextField();
+        profilesSearchField.setPromptText("PROFILE ODER VERSION SUCHEN...");
+        profilesSearchField.setPrefHeight(48);
+        profilesSearchField.setStyle(
+                "-fx-background-color: #32145a; -fx-text-fill: white; -fx-prompt-text-fill: #b89bd8;" +
+                        "-fx-border-color: #a45bff; -fx-border-width: 1.5px;" +
+                        "-fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 15px;" +
+                        "-fx-background-radius: 0; -fx-border-radius: 0;"
+        );
+        HBox.setHgrow(profilesSearchField, Priority.ALWAYS);
+
+        profilesLoaderFilter = new ComboBox<>();
+        profilesLoaderFilter.getItems().addAll("Alle Loader", "Fabric", "Vanilla");
+        profilesLoaderFilter.setValue("Alle Loader");
+        profilesLoaderFilter.setPrefHeight(48);
+        profilesLoaderFilter.setMinWidth(165);
+        profilesLoaderFilter.setStyle(modrinthComboStyle());
 
         Button createButton = new Button("+ PROFIL ERSTELLEN");
+        createButton.setPrefHeight(48);
+        createButton.setPadding(new Insets(0, 20, 0, 20));
         stylePrimaryButton(createButton);
-        createButton.setOnAction(event -> {
-            LauncherProfile created = showCreateProfileDialog(dialog.getDialogPane().getScene().getWindow());
-            if (created != null) {
-                launcherProfiles.add(created);
-                profileList.getItems().setAll(launcherProfiles);
-                profileList.getSelectionModel().select(created);
-                selectedLauncherProfile = created;
-                saveLauncherProfiles();
-                updateSelectedProfileLabel();
-            }
-        });
+        createButton.setOnAction(e -> openCreateProfileOverlay(() -> {
+            updateSelectedProfileLabel();
+            refreshProfilesList();
+        }));
 
-        Button deleteButton = new Button("PROFIL LÖSCHEN");
-        deleteButton.setStyle(modrinthActionStyle());
-        deleteButton.setOnAction(event -> {
-            LauncherProfile selected = profileList.getSelectionModel().getSelectedItem();
-            if (selected == null) return;
-            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
-                    "Profil '" + selected.name() + "' wirklich löschen?",
-                    ButtonType.CANCEL, ButtonType.OK);
-            attachAlertToClient(confirm);
-            confirm.setHeaderText("PROFIL LÖSCHEN");
-            styleLevarAlert(confirm);
-            confirm.showAndWait().ifPresent(result -> {
-                if (result == ButtonType.OK) {
-                    launcherProfiles.remove(selected);
-                    profileList.getItems().setAll(launcherProfiles);
-                    selectedLauncherProfile = launcherProfiles.isEmpty()
-                            ? null : launcherProfiles.get(0);
-                    if (selectedLauncherProfile != null) {
-                        profileList.getSelectionModel().select(selectedLauncherProfile);
-                    }
-                    saveLauncherProfiles();
-                    updateSelectedProfileLabel();
-                }
-            });
-        });
+        toolbar.getChildren().addAll(profilesSearchField, profilesLoaderFilter, createButton);
 
-        HBox actions = new HBox(10, createButton, deleteButton);
-        actions.setAlignment(Pos.CENTER_LEFT);
-        VBox content = new VBox(12,
-                new Label("Wähle ein Profil oder erstelle ein neues."),
-                profileList, actions);
-        content.setPadding(new Insets(12));
-        content.setStyle("-fx-background-color: #1b0b2b;");
-        dialog.getDialogPane().setContent(content);
-        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CLOSE);
-        dialog.getDialogPane().setStyle(
-                "-fx-background-color: #1b0b2b; -fx-border-color: #a45bff;"
+        profilesCountLabel = smallCapsLabel("0 / 0 PROFILE", 13, Color.web("#d0b4ff"));
+
+        ScrollPane scrollPane = new ScrollPane();
+        scrollPane.setFitToWidth(true);
+        scrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scrollPane.setStyle(
+                "-fx-background: #19072f; -fx-background-color: #19072f;" +
+                        "-fx-border-color: #60318f; -fx-border-width: 1px;"
         );
-        styleLevarDialog(dialog);
 
-        ButtonType result = dialog.showAndWait().orElse(ButtonType.CLOSE);
-        if (result == ButtonType.OK) {
-            LauncherProfile selected = profileList.getSelectionModel().getSelectedItem();
-            if (selected != null) {
-                selectedLauncherProfile = selected;
-                saveLauncherProfiles();
-                updateSelectedProfileLabel();
+        profilesCards = new VBox(12);
+        profilesCards.setPadding(new Insets(14));
+        profilesCards.setFillWidth(true);
+        scrollPane.setContent(profilesCards);
+        VBox.setVgrow(scrollPane, Priority.ALWAYS);
+
+        Label footer = smallCapsLabel(
+                "PROFILORDNER LIEGEN UNTER ~/.levar-client/profiles · FABRIC-PROFILE ERHALTEN AUTOMATISCH EINEN MODS-ORDNER.",
+                12, Color.web("#a98acb")
+        );
+
+        window.getChildren().addAll(
+                headingRow,
+                statsRow,
+                toolbar,
+                profilesCountLabel,
+                scrollPane,
+                footer
+        );
+
+        profilesOverlay.getChildren().add(window);
+
+        profilesSearchField.textProperty().addListener((obs, oldVal, newVal) -> refreshProfilesList());
+        profilesLoaderFilter.setOnAction(e -> refreshProfilesList());
+
+        refreshProfilesList();
+    }
+
+    /**
+     * Erstellt das schöne, interne In-App Overlay zum Hinzufügen eines neuen Profils
+     * direkt im Launcher-Fenster (kein separates Windows-Dialogfenster).
+     */
+    private void createCreateProfileOverlay() {
+        createProfileOverlay = new StackPane();
+        createProfileOverlay.setAlignment(Pos.CENTER);
+        createProfileOverlay.setStyle("-fx-background-color: rgba(10, 2, 22, 0.80);");
+        createProfileOverlay.setVisible(false);
+        createProfileOverlay.setManaged(false);
+        createProfileOverlay.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+
+        VBox card = new VBox(22);
+        card.setMaxWidth(600);
+        card.setPrefWidth(600);
+        card.setMaxHeight(Region.USE_PREF_SIZE);
+        card.setPadding(new Insets(28, 32, 28, 32));
+        card.setStyle(
+                "-fx-background-color: linear-gradient(to bottom right, #200a3c, #150629 65%, #2a0c42);" +
+                        "-fx-border-color: #c084fc;" +
+                        "-fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 14px;" +
+                        "-fx-border-radius: 14px;" +
+                        "-fx-effect: dropshadow(gaussian, rgba(168, 85, 247, 0.45), 40, 0.25, 0, 10);"
+        );
+
+        // Header-Zeile ohne OS-Titelleiste
+        HBox headerRow = new HBox(12);
+        headerRow.setAlignment(Pos.CENTER_LEFT);
+
+        VBox titleBox = new VBox(4);
+        Label titleLabel = smallCapsLabel("NEUES PROFIL ERSTELLEN", 25, Color.WHITE);
+        Label subtitleLabel = smallCapsLabel(
+                "WÄHLE NAME, MINECRAFT-VERSION UND INSTALLATION.",
+                12, Color.web("#cdb0ef")
+        );
+        titleBox.getChildren().addAll(titleLabel, subtitleLabel);
+        HBox.setHgrow(titleBox, Priority.ALWAYS);
+
+        Button closeButton = new Button("×");
+        closeButton.setMinSize(38, 38);
+        closeButton.setPrefSize(38, 38);
+        closeButton.setMaxSize(38, 38);
+        String closeNormal =
+                "-fx-background-color: #a92348; -fx-text-fill: white; -fx-font-size: 24px;" +
+                        "-fx-font-weight: bold; -fx-background-radius: 8px; -fx-border-radius: 8px;" +
+                        "-fx-border-color: #e85b7d; -fx-cursor: hand;";
+        String closeHover =
+                "-fx-background-color: #ed315b; -fx-text-fill: white; -fx-font-size: 25px;" +
+                        "-fx-font-weight: bold; -fx-background-radius: 8px; -fx-border-radius: 8px;" +
+                        "-fx-border-color: white; -fx-effect: dropshadow(gaussian, #ff315e, 14, 0.45, 0, 0);" +
+                        "-fx-cursor: hand;";
+        closeButton.setStyle(closeNormal);
+        closeButton.setOnMouseEntered(e -> closeButton.setStyle(closeHover));
+        closeButton.setOnMouseExited(e -> closeButton.setStyle(closeNormal));
+        closeButton.setOnAction(e -> closeCreateProfileOverlay());
+
+        headerRow.getChildren().addAll(titleBox, closeButton);
+
+        // Profilname
+        VBox nameSection = new VBox(8);
+        Label nameLabel = smallCapsLabel("PROFILNAME", 13, Color.web("#e8d7ff"));
+        newProfileNameField = new TextField();
+        newProfileNameField.setPromptText("Z. B. SURVIVAL 1.21.10 ODER PVP FABRIC...");
+        newProfileNameField.setPrefHeight(48);
+        newProfileNameField.setStyle(
+                "-fx-background-color: #140526; -fx-text-fill: white; -fx-prompt-text-fill: #9b7cc2;" +
+                        "-fx-border-color: #8b45c9; -fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 8px; -fx-border-radius: 8px;" +
+                        "-fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 15px;" +
+                        "-fx-padding: 0 14 0 14;"
+        );
+        nameSection.getChildren().addAll(nameLabel, newProfileNameField);
+
+        // Minecraft-Version (lädt automatisch alle offiziellen Releases von Mojang + Fallback)
+        VBox versionSection = new VBox(8);
+        HBox versionHeader = new HBox(10);
+        versionHeader.setAlignment(Pos.CENTER_LEFT);
+        Label versionLabel = smallCapsLabel("MINECRAFT-VERSION", 13, Color.web("#e8d7ff"));
+        HBox.setHgrow(versionLabel, Priority.ALWAYS);
+        newProfileVersionStatusLabel = smallCapsLabel("ALLE RELEASES", 11, Color.web("#b996e8"));
+        versionHeader.getChildren().addAll(versionLabel, newProfileVersionStatusLabel);
+
+        newProfileVersionBox = new ComboBox<>();
+        newProfileVersionBox.getItems().setAll(allMinecraftVersions);
+        newProfileVersionBox.setEditable(true);
+        newProfileVersionBox.setMaxWidth(Double.MAX_VALUE);
+        newProfileVersionBox.setPrefHeight(48);
+        newProfileVersionBox.setValue("1.21.10");
+        newProfileVersionBox.setVisibleRowCount(10);
+        newProfileVersionBox.setStyle(
+                "-fx-background-color: #140526; -fx-border-color: #8b45c9; -fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 8px; -fx-border-radius: 8px;" +
+                        "-fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 15px;"
+        );
+        newProfileVersionBox.getEditor().setStyle(
+                "-fx-background-color: transparent; -fx-text-fill: white; -fx-prompt-text-fill: #9b7cc2;" +
+                        "-fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 15px; -fx-padding: 0 12 0 12;"
+        );
+        newProfileVersionBox.setCellFactory(list -> new ListCell<>() {
+            {
+                setPrefHeight(38);
             }
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setText(null);
+                    setStyle("-fx-background-color: #1a0830;");
+                } else {
+                    setText(item);
+                    setTextFill(Color.WHITE);
+                    String bg = isSelected() ? "#6f32b8" : isHover() ? "#3d1866" : "#1a0830";
+                    setStyle("-fx-background-color: " + bg + "; -fx-text-fill: white; -fx-padding: 8 14 8 14;" +
+                            "-fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 14px;");
+                }
+            }
+        });
+        versionSection.getChildren().addAll(versionHeader, newProfileVersionBox);
+
+        // Installation (Vanilla / Fabric) als moderne Karten-Buttons
+        VBox loaderSection = new VBox(8);
+        Label loaderLabel = smallCapsLabel("INSTALLATION / LOADER", 13, Color.web("#e8d7ff"));
+
+        HBox loaderRow = new HBox(14);
+        loaderRow.setMaxWidth(Double.MAX_VALUE);
+
+        newProfileVanillaButton = createLoaderChoiceButton("VANILLA", "OFFIZIELLES MINECRAFT OHNE MODS");
+        newProfileFabricButton = createLoaderChoiceButton("FABRIC", "LEICHTER MOD-LOADER FÜR MODS");
+        HBox.setHgrow(newProfileVanillaButton, Priority.ALWAYS);
+        HBox.setHgrow(newProfileFabricButton, Priority.ALWAYS);
+
+        newProfileVanillaButton.setOnAction(e -> {
+            newProfileSelectedLoader = "Vanilla";
+            updateLoaderChoiceStyles();
+        });
+        newProfileFabricButton.setOnAction(e -> {
+            newProfileSelectedLoader = "Fabric";
+            updateLoaderChoiceStyles();
+        });
+
+        loaderRow.getChildren().addAll(newProfileVanillaButton, newProfileFabricButton);
+        loaderSection.getChildren().addAll(loaderLabel, loaderRow);
+        updateLoaderChoiceStyles();
+
+        // Fehlermeldung (falls Name leer oder doppelt)
+        newProfileErrorLabel = smallCapsLabel("", 12, Color.web("#ff8fa3"));
+        newProfileErrorLabel.setVisible(false);
+        newProfileErrorLabel.setManaged(false);
+
+        // Aktionsbuttons
+        HBox actions = new HBox(12);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+        actions.setPadding(new Insets(6, 0, 0, 0));
+
+        Button cancelButton = new Button("ABBRECHEN");
+        cancelButton.setMinHeight(46);
+        cancelButton.setPadding(new Insets(0, 22, 0, 22));
+        String cancelNormal =
+                "-fx-background-color: rgba(45, 18, 76, 0.9); -fx-text-fill: #e8d7ff;" +
+                        "-fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 13px; -fx-font-weight: bold;" +
+                        "-fx-border-color: #7c45b5; -fx-border-width: 1px;" +
+                        "-fx-background-radius: 8px; -fx-border-radius: 8px; -fx-cursor: hand;";
+        String cancelHover =
+                "-fx-background-color: rgba(70, 28, 118, 0.95); -fx-text-fill: white;" +
+                        "-fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 13px; -fx-font-weight: bold;" +
+                        "-fx-border-color: #d6a5ff; -fx-border-width: 1px;" +
+                        "-fx-background-radius: 8px; -fx-border-radius: 8px; -fx-cursor: hand;";
+        cancelButton.setStyle(cancelNormal);
+        cancelButton.setOnMouseEntered(e -> cancelButton.setStyle(cancelHover));
+        cancelButton.setOnMouseExited(e -> cancelButton.setStyle(cancelNormal));
+        cancelButton.setOnAction(e -> closeCreateProfileOverlay());
+
+        Button saveButton = new Button("+  PROFIL ERSTELLEN");
+        saveButton.setMinHeight(46);
+        saveButton.setPadding(new Insets(0, 26, 0, 26));
+        stylePrimaryButton(saveButton);
+        saveButton.setOnAction(e -> submitNewProfile());
+
+        actions.getChildren().addAll(cancelButton, saveButton);
+
+        card.getChildren().addAll(
+                headerRow,
+                nameSection,
+                versionSection,
+                loaderSection,
+                newProfileErrorLabel,
+                actions
+        );
+
+        createProfileOverlay.getChildren().add(card);
+        createProfileOverlay.setOnMouseClicked(e -> {
+            if (e.getTarget() == createProfileOverlay) {
+                closeCreateProfileOverlay();
+            }
+        });
+    }
+
+    private Button createLoaderChoiceButton(String title, String subtitle) {
+        VBox box = new VBox(4);
+        box.setAlignment(Pos.CENTER_LEFT);
+        Label t = smallCapsLabel(title, 16, Color.WHITE);
+        Label s = smallCapsLabel(subtitle, 10, Color.web("#d0b4ff"));
+        s.setWrapText(true);
+        box.getChildren().addAll(t, s);
+
+        Button btn = new Button();
+        btn.setGraphic(box);
+        btn.setMaxWidth(Double.MAX_VALUE);
+        btn.setMinHeight(74);
+        btn.setPadding(new Insets(12, 16, 12, 16));
+        btn.setAlignment(Pos.CENTER_LEFT);
+        return btn;
+    }
+
+    private void updateLoaderChoiceStyles() {
+        boolean isVanilla = "Vanilla".equalsIgnoreCase(newProfileSelectedLoader);
+        String selectedStyle =
+                "-fx-background-color: linear-gradient(to right, rgba(113, 50, 184, 0.92), rgba(162, 59, 208, 0.85));" +
+                        "-fx-border-color: #f0abfc; -fx-border-width: 2px;" +
+                        "-fx-background-radius: 10px; -fx-border-radius: 10px;" +
+                        "-fx-effect: dropshadow(gaussian, rgba(192, 132, 252, 0.45), 14, 0.25, 0, 0);" +
+                        "-fx-cursor: hand;";
+        String unselectedStyle =
+                "-fx-background-color: rgba(24, 9, 44, 0.95);" +
+                        "-fx-border-color: #5b3187; -fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 10px; -fx-border-radius: 10px;" +
+                        "-fx-cursor: hand;";
+        if (newProfileVanillaButton != null) {
+            newProfileVanillaButton.setStyle(isVanilla ? selectedStyle : unselectedStyle);
+        }
+        if (newProfileFabricButton != null) {
+            newProfileFabricButton.setStyle(isVanilla ? unselectedStyle : selectedStyle);
         }
     }
 
-    private LauncherProfile showCreateProfileDialog(javafx.stage.Window owner) {
-        Dialog<LauncherProfile> dialog = new Dialog<>();
-        if (owner != null) {
-            dialog.initOwner(owner);
-            dialog.initModality(javafx.stage.Modality.WINDOW_MODAL);
-        } else {
-            attachDialogToClient(dialog);
+    private void loadAllMinecraftVersionsFromMojang() {
+        if (minecraftVersionsLoadedFromMojang) return;
+        minecraftVersionsLoadedFromMojang = true;
+
+        if (newProfileVersionStatusLabel != null) {
+            newProfileVersionStatusLabel.setGraphic(
+                    smallCaps("LADE VERSIONEN...", 11, Color.web("#d8b9ff"))
+            );
         }
-        dialog.setTitle("Profil erstellen");
-        dialog.setHeaderText("NEUES MINECRAFT-PROFIL");
 
-        TextField nameField = new TextField("Mein Profil");
-        nameField.setPromptText("Profilname");
-        ComboBox<String> versionBox = new ComboBox<>();
-        versionBox.getItems().addAll(
-                "1.21.10", "1.21.8", "1.21.5", "1.21.4", "1.20.6", "1.20.4", "1.20.1"
+        CompletableFuture.supplyAsync(() -> {
+            try {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create("https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"))
+                        .timeout(java.time.Duration.ofSeconds(15))
+                        .header("User-Agent", "LevarClient/1.0")
+                        .GET()
+                        .build();
+                HttpResponse<String> response = modrinthHttp.send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() != 200) return List.<String>of();
+
+                JsonObject root = JsonParser.parseString(response.body()).getAsJsonObject();
+                JsonArray versions = root.getAsJsonArray("versions");
+                List<String> releases = new ArrayList<>();
+                for (JsonElement element : versions) {
+                    JsonObject obj = element.getAsJsonObject();
+                    if ("release".equals(jsonString(obj, "type"))) {
+                        releases.add(jsonString(obj, "id"));
+                    }
+                }
+                return releases;
+            } catch (Exception ex) {
+                return List.<String>of();
+            }
+        }, modrinthExecutor).thenAccept(releases -> Platform.runLater(() -> {
+            if (!releases.isEmpty() && newProfileVersionBox != null) {
+                String current = newProfileVersionBox.getEditor().getText();
+                allMinecraftVersions.clear();
+                allMinecraftVersions.addAll(releases);
+                newProfileVersionBox.getItems().setAll(allMinecraftVersions);
+                if (current != null && !current.isBlank()) {
+                    newProfileVersionBox.getEditor().setText(current);
+                    newProfileVersionBox.setValue(current);
+                } else {
+                    newProfileVersionBox.setValue(releases.get(0));
+                }
+                if (newProfileVersionStatusLabel != null) {
+                    newProfileVersionStatusLabel.setGraphic(
+                            smallCaps(releases.size() + " RELEASES", 11, Color.web("#a7f3d0"))
+                    );
+                }
+            } else if (newProfileVersionStatusLabel != null) {
+                newProfileVersionStatusLabel.setGraphic(
+                        smallCaps(allMinecraftVersions.size() + " RELEASES", 11, Color.web("#b996e8"))
+                );
+            }
+        }));
+    }
+
+    private void openCreateProfileOverlay(Runnable onCreated) {
+        this.onProfileCreatedCallback = onCreated;
+        newProfileNameField.setText("");
+        newProfileVersionBox.setValue(
+                allMinecraftVersions.isEmpty() ? "1.21.10" : allMinecraftVersions.get(0)
         );
-        versionBox.setEditable(true);
-        versionBox.setValue("1.21.10");
+        newProfileSelectedLoader = "Vanilla";
+        updateLoaderChoiceStyles();
+        newProfileErrorLabel.setVisible(false);
+        newProfileErrorLabel.setManaged(false);
 
-        ComboBox<String> loaderBox = new ComboBox<>();
-        loaderBox.getItems().addAll("Vanilla", "Fabric");
-        loaderBox.setValue("Vanilla");
-        nameField.setStyle(modrinthFieldStyle());
-        versionBox.setStyle(modrinthComboStyle());
-        loaderBox.setStyle(modrinthComboStyle());
+        createProfileOverlay.setVisible(true);
+        createProfileOverlay.setManaged(true);
+        createProfileOverlay.toFront();
+        newProfileNameField.requestFocus();
 
-        GridPane grid = new GridPane();
-        grid.setHgap(12);
-        grid.setVgap(12);
-        grid.setPadding(new Insets(12));
-        grid.add(new Label("Profilname"), 0, 0);
-        grid.add(nameField, 1, 0);
-        grid.add(new Label("Minecraft-Version"), 0, 1);
-        grid.add(versionBox, 1, 1);
-        grid.add(new Label("Installation"), 0, 2);
-        grid.add(loaderBox, 1, 2);
-        grid.setStyle("-fx-background-color: #1b0b2b;");
+        loadAllMinecraftVersionsFromMojang();
+    }
 
-        dialog.getDialogPane().setContent(grid);
-        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.CANCEL, ButtonType.OK);
-        dialog.getDialogPane().setStyle(
-                "-fx-background-color: #1b0b2b; -fx-border-color: #a45bff;"
+    private void closeCreateProfileOverlay() {
+        createProfileOverlay.setVisible(false);
+        createProfileOverlay.setManaged(false);
+    }
+
+    private void submitNewProfile() {
+        String name = newProfileNameField.getText() == null ? "" : newProfileNameField.getText().trim();
+        String gameVersion = newProfileVersionBox.getEditor().getText() == null
+                ? "" : newProfileVersionBox.getEditor().getText().trim();
+
+        if (name.isBlank()) {
+            showCreateProfileError("BITTE GIB EINEN PROFILNAMEN EIN.");
+            return;
+        }
+        if (gameVersion.isBlank()) {
+            showCreateProfileError("BITTE WÄHLE EINE MINECRAFT-VERSION AUS.");
+            return;
+        }
+        boolean duplicate = launcherProfiles.stream()
+                .anyMatch(p -> p.name().equalsIgnoreCase(name));
+        if (duplicate) {
+            showCreateProfileError("EIN PROFIL MIT DIESEM NAMEN EXISTIERT BEREITS.");
+            return;
+        }
+
+        LauncherProfile created = new LauncherProfile(name, gameVersion, newProfileSelectedLoader);
+        launcherProfiles.add(created);
+        selectedLauncherProfile = created;
+        saveLauncherProfiles();
+        updateSelectedProfileLabel();
+        closeCreateProfileOverlay();
+
+        if (onProfileCreatedCallback != null) {
+            onProfileCreatedCallback.run();
+        }
+    }
+
+    private void showCreateProfileError(String message) {
+        newProfileErrorLabel.setGraphic(smallCaps(message, 12, Color.web("#ff8fa3")));
+        newProfileErrorLabel.setVisible(true);
+        newProfileErrorLabel.setManaged(true);
+    }
+
+    private VBox createProfileStatCard(String caption, Label valueLabel) {
+        VBox box = new VBox(6);
+        box.setPadding(new Insets(14, 18, 14, 18));
+        box.setAlignment(Pos.CENTER_LEFT);
+        box.setStyle(
+                "-fx-background-color: linear-gradient(to right, rgba(50, 20, 90, 0.9), rgba(33, 12, 62, 0.95));" +
+                        "-fx-border-color: #8445c9; -fx-border-width: 1px;"
         );
-        styleLevarDialog(dialog);
-        dialog.setResultConverter(button -> {
-            if (button != ButtonType.OK) return null;
-            String name = nameField.getText() == null ? "" : nameField.getText().trim();
-            String versionValue = versionBox.getEditor().getText() == null
-                    ? "" : versionBox.getEditor().getText().trim();
-            if (name.isBlank() || versionValue.isBlank()) return null;
-            return new LauncherProfile(name, versionValue, loaderBox.getValue());
+        Label captionLabel = smallCapsLabel(caption, 11, Color.web("#cfa8ff"));
+        box.getChildren().addAll(captionLabel, valueLabel);
+        return box;
+    }
+
+    private void refreshProfilesList() {
+        if (profilesCards == null) return;
+
+        profilesCards.getChildren().clear();
+
+        String query = profilesSearchField == null
+                ? "" : profilesSearchField.getText().trim().toLowerCase(Locale.ROOT);
+        String loaderFilter = profilesLoaderFilter == null
+                ? "Alle Loader" : profilesLoaderFilter.getValue();
+
+        long fabricCount = launcherProfiles.stream()
+                .filter(p -> "Fabric".equalsIgnoreCase(p.loader()))
+                .count();
+
+        if (profilesTotalStatLabel != null) {
+            profilesTotalStatLabel.setGraphic(smallCaps(Integer.toString(launcherProfiles.size()), 26, Color.WHITE));
+        }
+        if (profilesFabricStatLabel != null) {
+            profilesFabricStatLabel.setGraphic(smallCaps(Long.toString(fabricCount), 26, Color.web("#d6a5ff")));
+        }
+        if (profilesActiveStatLabel != null) {
+            String activeText = selectedLauncherProfile == null
+                    ? "KEINES" : selectedLauncherProfile.name().toUpperCase(Locale.ROOT);
+            profilesActiveStatLabel.setGraphic(smallCaps(activeText, 20, Color.web("#ff9bd7")));
+        }
+
+        List<LauncherProfile> filtered = launcherProfiles.stream()
+                .filter(profile -> {
+                    boolean matchesLoader = "Alle Loader".equals(loaderFilter)
+                            || profile.loader().equalsIgnoreCase(loaderFilter);
+                    boolean matchesQuery = query.isBlank()
+                            || profile.name().toLowerCase(Locale.ROOT).contains(query)
+                            || profile.minecraftVersion().toLowerCase(Locale.ROOT).contains(query)
+                            || profile.loader().toLowerCase(Locale.ROOT).contains(query);
+                    return matchesLoader && matchesQuery;
+                })
+                .toList();
+
+        if (profilesCountLabel != null) {
+            profilesCountLabel.setGraphic(smallCaps(
+                    filtered.size() + " / " + launcherProfiles.size() + " PROFILE",
+                    13, Color.web("#d0b4ff")
+            ));
+        }
+
+        if (filtered.isEmpty()) {
+            Label empty = smallCapsLabel(
+                    launcherProfiles.isEmpty()
+                            ? "DU HAST NOCH KEIN MINECRAFT-PROFIL ERSTELLT."
+                            : "KEIN PASSENDES PROFIL GEFUNDEN.",
+                    17, Color.web("#d0b4ff")
+            );
+            empty.setAlignment(Pos.CENTER);
+            empty.setMaxWidth(Double.MAX_VALUE);
+            empty.setPadding(new Insets(50));
+            profilesCards.getChildren().add(empty);
+            return;
+        }
+
+        for (LauncherProfile profile : filtered) {
+            profilesCards.getChildren().add(createProfileCard(profile));
+        }
+    }
+
+    private HBox createProfileCard(LauncherProfile profile) {
+        boolean isSelected = selectedLauncherProfile != null
+                && selectedLauncherProfile.name().equals(profile.name());
+        boolean isFabric = "Fabric".equalsIgnoreCase(profile.loader());
+
+        HBox card = new HBox(20);
+        card.setAlignment(Pos.CENTER_LEFT);
+        card.setPadding(new Insets(18, 22, 18, 22));
+        card.setStyle(
+                "-fx-background-color: linear-gradient(to right, " +
+                        (isSelected ? "rgba(75, 29, 130, 0.96), rgba(45, 16, 82, 0.98)"
+                                : "rgba(40, 16, 68, 0.92), rgba(27, 10, 48, 0.96)") + ");" +
+                        "-fx-border-color: " + (isSelected ? "#e27aff" : "#62368f") + ";" +
+                        "-fx-border-width: " + (isSelected ? "2px" : "1px") + ";"
+        );
+
+        StackPane badge = new StackPane();
+        badge.setMinSize(72, 72);
+        badge.setPrefSize(72, 72);
+        badge.setStyle(
+                "-fx-background-color: " + (isFabric ? "#3c1769" : "#281345") + ";" +
+                        "-fx-border-color: " + (isFabric ? "#d6a5ff" : "#9c6ade") + ";" +
+                        "-fx-border-width: 1.5px;"
+        );
+        Label badgeText = smallCapsLabel(isFabric ? "FAB" : "VAN", 18, Color.WHITE);
+        badge.getChildren().add(badgeText);
+
+        VBox info = new VBox(6);
+        info.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(info, Priority.ALWAYS);
+
+        HBox titleLine = new HBox(10);
+        titleLine.setAlignment(Pos.CENTER_LEFT);
+        Label nameLabel = smallCapsLabel(profile.name(), 21, Color.WHITE);
+        Label statusChip = smallCapsLabel(
+                isSelected ? "● AKTIV" : "○ BEREIT",
+                12,
+                isSelected ? Color.web("#ff9bd7") : Color.web("#c7a8eb")
+        );
+        titleLine.getChildren().addAll(nameLabel, statusChip);
+
+        Label metaLabel = smallCapsLabel(
+                "VERSION " + profile.minecraftVersion() + "  ·  LOADER: " + profile.loader().toUpperCase(Locale.ROOT),
+                13, Color.web("#d8b9ff")
+        );
+
+        Path dir = profileDirectoryFor(profile);
+        Label pathLabel = smallCapsLabel(dir.toString(), 11, Color.web("#9d7cc7"));
+
+        info.getChildren().addAll(titleLine, metaLabel, pathLabel);
+
+        HBox actions = new HBox(10);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+
+        Button selectButton = createSkinButton(
+                isSelected ? "AUSGEWÄHLT" : "AUSWÄHLEN",
+                () -> {
+                    selectedLauncherProfile = profile;
+                    saveLauncherProfiles();
+                    updateSelectedProfileLabel();
+                    refreshProfilesList();
+                },
+                isSelected
+        );
+
+        Button folderButton = createSkinButton(
+                "ORDNER",
+                () -> openProfileFolder(profile),
+                false
+        );
+
+        Button deleteButton = createSkinButton(
+                "LÖSCHEN",
+                () -> deleteProfile(profile),
+                false
+        );
+
+        actions.getChildren().addAll(selectButton, folderButton, deleteButton);
+
+        card.getChildren().addAll(badge, info, actions);
+        return card;
+    }
+
+    private void openProfileFolder(LauncherProfile profile) {
+        Path dir = profileDirectoryFor(profile);
+        try {
+            Files.createDirectories(dir);
+            if (Desktop.isDesktopSupported()) {
+                Desktop.getDesktop().open(dir.toFile());
+            }
+        } catch (Exception ex) {
+            showError("Der Profilordner konnte nicht geöffnet werden: " + dir);
+        }
+    }
+
+    private void deleteProfile(LauncherProfile profile) {
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                "Profil '" + profile.name() + "' wirklich löschen?",
+                ButtonType.CANCEL, ButtonType.OK);
+        attachAlertToClient(confirm);
+        confirm.setHeaderText("PROFIL LÖSCHEN");
+        styleLevarAlert(confirm);
+        confirm.showAndWait().ifPresent(result -> {
+            if (result == ButtonType.OK) {
+                launcherProfiles.remove(profile);
+                if (selectedLauncherProfile != null && selectedLauncherProfile.equals(profile)) {
+                    selectedLauncherProfile = launcherProfiles.isEmpty() ? null : launcherProfiles.get(0);
+                }
+                saveLauncherProfiles();
+                updateSelectedProfileLabel();
+                refreshProfilesList();
+            }
         });
+    }
 
-        var result = dialog.showAndWait().orElse(null);
-        if (result != null && launcherProfiles.stream()
-                .anyMatch(profile -> profile.name().equalsIgnoreCase(result.name()))) {
-            showError("Ein Profil mit diesem Namen existiert bereits.");
-            return null;
-        }
-        return result;
+    private void openProfilesOverlay() {
+        languageOverlay.setVisible(false);
+        languageOverlay.setManaged(false);
+        skinsOverlay.setVisible(false);
+        skinsOverlay.setManaged(false);
+        modsOverlay.setVisible(false);
+        modsOverlay.setManaged(false);
+        refreshProfilesList();
+        profilesOverlay.setVisible(true);
+        profilesOverlay.setManaged(true);
+        profilesOverlay.toFront();
+    }
+
+    private void closeProfilesOverlay() {
+        profilesOverlay.setVisible(false);
+        profilesOverlay.setManaged(false);
+    }
+
+    private void openProfileManager() {
+        openProfilesOverlay();
     }
 
     private void handlePlayRequest() {
@@ -1221,7 +1799,6 @@ public class Main extends Application {
         }
     }
 
-
     private void createModsOverlay() {
         modsOverlay = new StackPane();
         modsOverlay.setAlignment(Pos.TOP_LEFT);
@@ -1419,27 +1996,21 @@ public class Main extends Application {
         Button create = new Button("＋  PROFIL ERSTELLEN");
         stylePrimaryButton(create);
         create.setOnAction(event -> {
-            LauncherProfile created = showCreateProfileDialog(dialog.getDialogPane().getScene().getWindow());
-            if (created != null) {
-                launcherProfiles.add(created);
-                list.getItems().setAll(launcherProfiles);
-                list.getSelectionModel().select(created);
-                selectedLauncherProfile = created;
-                saveLauncherProfiles();
+            dialog.close();
+            openCreateProfileOverlay(() -> {
                 updateSelectedProfileLabel();
-            }
+                refreshProfilesList();
+            });
         });
         VBox content = new VBox(12, intro, list, create);
         content.setPadding(new Insets(14));
         content.setStyle("-fx-background-color: #1b0b2b;");
         dialog.getDialogPane().setContent(content);
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-        dialog.getDialogPane().setStyle("-fx-background-color: #1b0b2b; -fx-border-color: #a45bff;");
         styleLevarDialog(dialog);
         LauncherProfile selected = dialog.showAndWait().filter(type -> type == ButtonType.OK)
                 .map(type -> list.getSelectionModel().getSelectedItem()).orElse(null);
         if (selected == null) {
-            if (launcherProfiles.isEmpty()) return null;
             return null;
         }
         selectedLauncherProfile = selected;
@@ -1471,6 +2042,8 @@ public class Main extends Application {
         languageOverlay.setManaged(false);
         skinsOverlay.setVisible(false);
         skinsOverlay.setManaged(false);
+        profilesOverlay.setVisible(false);
+        profilesOverlay.setManaged(false);
         modsOverlay.setVisible(true);
         modsOverlay.setManaged(true);
         modsOverlay.toFront();
@@ -1790,7 +2363,6 @@ public class Main extends Application {
         return card;
     }
 
-
     private void createSkinsOverlay() {
         skinsOverlay = new StackPane();
         skinsOverlay.setAlignment(Pos.TOP_LEFT);
@@ -1817,56 +2389,35 @@ public class Main extends Application {
         HBox headingRow = new HBox(15);
         headingRow.setAlignment(Pos.CENTER_LEFT);
 
-        Label heading = smallCapsLabel(
-                "SKIN BIBLIOTHEK",
-                29,
-                Color.WHITE
-        );
-
+        Label heading = smallCapsLabel("SKIN BIBLIOTHEK", 29, Color.WHITE);
         HBox.setHgrow(heading, Priority.ALWAYS);
 
         Button closeButton = new Button("×");
-
         closeButton.setMinSize(42, 42);
         closeButton.setPrefSize(42, 42);
         closeButton.setMaxSize(42, 42);
 
         String closeNormal =
-                "-fx-background-color: #a92348;" +
-                        "-fx-text-fill: white;" +
-                        "-fx-font-size: 27px;" +
-                        "-fx-font-weight: bold;" +
-                        "-fx-background-radius: 8px;" +
-                        "-fx-border-radius: 8px;" +
-                        "-fx-border-color: #e85b7d;" +
-                        "-fx-cursor: hand;";
+                "-fx-background-color: #a92348; -fx-text-fill: white; -fx-font-size: 27px;" +
+                        "-fx-font-weight: bold; -fx-background-radius: 8px; -fx-border-radius: 8px;" +
+                        "-fx-border-color: #e85b7d; -fx-cursor: hand;";
 
         String closeHover =
-                "-fx-background-color: #ed315b;" +
-                        "-fx-text-fill: white;" +
-                        "-fx-font-size: 29px;" +
-                        "-fx-font-weight: bold;" +
-                        "-fx-background-radius: 8px;" +
-                        "-fx-border-radius: 8px;" +
-                        "-fx-border-color: white;" +
-                        "-fx-effect: dropshadow(gaussian, #ff315e, 15, 0.5, 0, 0);" +
+                "-fx-background-color: #ed315b; -fx-text-fill: white; -fx-font-size: 29px;" +
+                        "-fx-font-weight: bold; -fx-background-radius: 8px; -fx-border-radius: 8px;" +
+                        "-fx-border-color: white; -fx-effect: dropshadow(gaussian, #ff315e, 15, 0.5, 0, 0);" +
                         "-fx-cursor: hand;";
 
         closeButton.setStyle(closeNormal);
-        closeButton.setOnMouseEntered(e ->
-                closeButton.setStyle(closeHover)
-        );
-        closeButton.setOnMouseExited(e ->
-                closeButton.setStyle(closeNormal)
-        );
+        closeButton.setOnMouseEntered(e -> closeButton.setStyle(closeHover));
+        closeButton.setOnMouseExited(e -> closeButton.setStyle(closeNormal));
         closeButton.setOnAction(e -> closeSkinsOverlay());
 
         headingRow.getChildren().addAll(heading, closeButton);
 
         Label information = smallCapsLabel(
                 "VERWALTE DEINE SKINS, ÄNDERE IHRE NAMEN UND RÜSTE SIE AUS.",
-                13,
-                Color.web("#cdb0ef")
+                13, Color.web("#cdb0ef")
         );
 
         HBox toolbar = new HBox(12);
@@ -1876,17 +2427,11 @@ public class Main extends Application {
         skinSearchField.setPromptText("SKINS SUCHEN...");
         skinSearchField.setPrefHeight(48);
         skinSearchField.setStyle(
-                "-fx-background-color: #32145a;" +
-                        "-fx-text-fill: white;" +
-                        "-fx-prompt-text-fill: #b89bd8;" +
-                        "-fx-border-color: #a45bff;" +
-                        "-fx-border-width: 1.5px;" +
-                        "-fx-font-family: '" + uiFontFamily + "';" +
-                        "-fx-font-size: 15px;" +
-                        "-fx-background-radius: 0;" +
-                        "-fx-border-radius: 0;"
+                "-fx-background-color: #32145a; -fx-text-fill: white; -fx-prompt-text-fill: #b89bd8;" +
+                        "-fx-border-color: #a45bff; -fx-border-width: 1.5px;" +
+                        "-fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 15px;" +
+                        "-fx-background-radius: 0; -fx-border-radius: 0;"
         );
-
         HBox.setHgrow(skinSearchField, Priority.ALWAYS);
 
         Button uploadButton = new Button("+ SKIN HOCHLADEN");
@@ -1894,25 +2439,16 @@ public class Main extends Application {
         uploadButton.setStyle(normalSkinButtonStyle());
         uploadButton.setOnAction(e -> importSkin());
 
-        toolbar.getChildren().addAll(
-                skinSearchField,
-                uploadButton
-        );
+        toolbar.getChildren().addAll(skinSearchField, uploadButton);
 
-        skinCountLabel = smallCapsLabel(
-                "0 SKINS",
-                13,
-                Color.web("#d0b4ff")
-        );
+        skinCountLabel = smallCapsLabel("0 SKINS", 13, Color.web("#d0b4ff"));
 
         ScrollPane scrollPane = new ScrollPane();
         scrollPane.setFitToWidth(true);
         scrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         scrollPane.setStyle(
-                "-fx-background: #19072f;" +
-                        "-fx-background-color: #19072f;" +
-                        "-fx-border-color: #60318f;" +
-                        "-fx-border-width: 1px;"
+                "-fx-background: #19072f; -fx-background-color: #19072f;" +
+                        "-fx-border-color: #60318f; -fx-border-width: 1px;"
         );
 
         skinCards = new VBox(12);
@@ -1924,25 +2460,15 @@ public class Main extends Application {
 
         Label footer = smallCapsLabel(
                 "DEINE SKINS WERDEN AUTOMATISCH AUF DEINEM PC GESPEICHERT.",
-                12,
-                Color.web("#a98acb")
+                12, Color.web("#a98acb")
         );
 
         window.getChildren().addAll(
-                headingRow,
-                information,
-                toolbar,
-                skinCountLabel,
-                scrollPane,
-                footer
+                headingRow, information, toolbar, skinCountLabel, scrollPane, footer
         );
 
         skinsOverlay.getChildren().add(window);
-
-        skinSearchField.textProperty().addListener(
-                (obs, oldValue, newValue) -> refreshSkinList()
-        );
-
+        skinSearchField.textProperty().addListener((obs, oldValue, newValue) -> refreshSkinList());
         skinsOverlay.setOnMouseClicked(e -> {
             if (e.getTarget() == skinsOverlay) {
                 closeSkinsOverlay();
@@ -1953,50 +2479,24 @@ public class Main extends Application {
     }
 
     private String normalSkinButtonStyle() {
-        return
-                "-fx-background-color: #7132b8;" +
-                        "-fx-text-fill: white;" +
-                        "-fx-font-size: 13px;" +
-                        "-fx-font-family: '" + uiFontFamily + "';" +
-                        "-fx-border-color: #c18aff;" +
-                        "-fx-border-width: 1px;" +
-                        "-fx-background-radius: 0;" +
-                        "-fx-border-radius: 0;" +
-                        "-fx-cursor: hand;" +
-                        "-fx-padding: 10px 18px;";
+        return "-fx-background-color: #7132b8; -fx-text-fill: white; -fx-font-size: 13px;" +
+                "-fx-font-family: '" + uiFontFamily + "'; -fx-border-color: #c18aff;" +
+                "-fx-border-width: 1px; -fx-background-radius: 0; -fx-border-radius: 0;" +
+                "-fx-cursor: hand; -fx-padding: 10px 18px;";
     }
 
-    private Button createSkinButton(
-            String text,
-            Runnable action,
-            boolean active
-    ) {
+    private Button createSkinButton(String text, Runnable action, boolean active) {
         Button button = new Button(text);
 
-        String normal =
-                "-fx-background-color: " +
-                        (active ? "#a45bff" : "#7132b8") + ";" +
-                        "-fx-text-fill: white;" +
-                        "-fx-font-size: 12px;" +
-                        "-fx-font-family: '" + uiFontFamily + "';" +
-                        "-fx-border-color: #c18aff;" +
-                        "-fx-border-width: 1px;" +
-                        "-fx-background-radius: 0;" +
-                        "-fx-border-radius: 0;" +
-                        "-fx-cursor: hand;" +
-                        "-fx-padding: 9px 13px;";
+        String normal = "-fx-background-color: " + (active ? "#a45bff" : "#7132b8") + ";" +
+                "-fx-text-fill: white; -fx-font-size: 12px; -fx-font-family: '" + uiFontFamily + "';" +
+                "-fx-border-color: #c18aff; -fx-border-width: 1px; -fx-background-radius: 0;" +
+                "-fx-border-radius: 0; -fx-cursor: hand; -fx-padding: 9px 13px;";
 
-        String hover =
-                "-fx-background-color: #914ce0;" +
-                        "-fx-text-fill: white;" +
-                        "-fx-font-size: 12px;" +
-                        "-fx-font-family: '" + uiFontFamily + "';" +
-                        "-fx-border-color: white;" +
-                        "-fx-border-width: 1px;" +
-                        "-fx-background-radius: 0;" +
-                        "-fx-border-radius: 0;" +
-                        "-fx-cursor: hand;" +
-                        "-fx-padding: 9px 13px;";
+        String hover = "-fx-background-color: #914ce0; -fx-text-fill: white; -fx-font-size: 12px;" +
+                "-fx-font-family: '" + uiFontFamily + "'; -fx-border-color: white;" +
+                "-fx-border-width: 1px; -fx-background-radius: 0; -fx-border-radius: 0;" +
+                "-fx-cursor: hand; -fx-padding: 9px 13px;";
 
         button.setStyle(normal);
         button.setOnMouseEntered(e -> button.setStyle(hover));
@@ -2012,24 +2512,15 @@ public class Main extends Application {
         skinCards.getChildren().clear();
 
         String search = skinSearchField == null
-                ? ""
-                : skinSearchField.getText().trim().toLowerCase();
+                ? "" : skinSearchField.getText().trim().toLowerCase();
 
         List<Skin> filtered = skins.stream()
-                .filter(skin ->
-                        skin.name.toLowerCase().contains(search)
-                )
-                .sorted((a, b) ->
-                        a.name.compareToIgnoreCase(b.name)
-                )
+                .filter(skin -> skin.name.toLowerCase().contains(search))
+                .sorted((a, b) -> a.name.compareToIgnoreCase(b.name))
                 .toList();
 
         skinCountLabel.setGraphic(
-                smallCaps(
-                        filtered.size() + " / " + skins.size() + " SKINS",
-                        13,
-                        Color.web("#d0b4ff")
-                )
+                smallCaps(filtered.size() + " / " + skins.size() + " SKINS", 13, Color.web("#d0b4ff"))
         );
 
         if (filtered.isEmpty()) {
@@ -2037,14 +2528,11 @@ public class Main extends Application {
                     skins.isEmpty()
                             ? "DU HAST NOCH KEINE SKINS HOCHGELADEN."
                             : "KEIN SKIN MIT DIESEM NAMEN GEFUNDEN.",
-                    17,
-                    Color.web("#d0b4ff")
+                    17, Color.web("#d0b4ff")
             );
-
             empty.setAlignment(Pos.CENTER);
             empty.setMaxWidth(Double.MAX_VALUE);
             empty.setPadding(new Insets(50));
-
             skinCards.getChildren().add(empty);
             return;
         }
@@ -2055,8 +2543,7 @@ public class Main extends Application {
     }
 
     private VBox createSkinCard(Skin skin) {
-        boolean active = activeSkinFile != null &&
-                activeSkinFile.equals(skin.file);
+        boolean active = activeSkinFile != null && activeSkinFile.equals(skin.file);
 
         HBox card = new HBox(20);
         card.setAlignment(Pos.CENTER_LEFT);
@@ -2064,10 +2551,8 @@ public class Main extends Application {
         card.setMinHeight(285);
         card.setStyle(
                 "-fx-background-color: #281044;" +
-                        "-fx-border-color: " +
-                        (active ? "#d4a2ff" : "#62368f") + ";" +
-                        "-fx-border-width: " +
-                        (active ? "2px" : "1px") + ";"
+                        "-fx-border-color: " + (active ? "#d4a2ff" : "#62368f") + ";" +
+                        "-fx-border-width: " + (active ? "2px" : "1px") + ";"
         );
 
         SkinPreview preview = createSkinCanvas(180, 270);
@@ -2079,10 +2564,7 @@ public class Main extends Application {
         drawSkin(preview, skin, cardRotation[0]);
 
         preview.setOnMousePressed(e -> {
-            if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY) {
-                return;
-            }
-
+            if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY) return;
             dragging[0] = true;
             dragStartX[0] = e.getSceneX();
             dragStartRotation[0] = cardRotation[0];
@@ -2092,10 +2574,7 @@ public class Main extends Application {
 
         preview.setOnMouseDragged(e -> {
             if (!dragging[0]) return;
-
-            cardRotation[0] = dragStartRotation[0] +
-                    (e.getSceneX() - dragStartX[0]) * 1.1;
-
+            cardRotation[0] = dragStartRotation[0] + (e.getSceneX() - dragStartX[0]) * 1.1;
             drawSkin(preview, skin, cardRotation[0]);
             e.consume();
         });
@@ -2107,11 +2586,8 @@ public class Main extends Application {
         });
 
         preview.setOnMouseExited(e -> {
-            if (!dragging[0]) {
-                preview.setCursor(javafx.scene.Cursor.OPEN_HAND);
-            }
+            if (!dragging[0]) preview.setCursor(javafx.scene.Cursor.OPEN_HAND);
         });
-
         preview.setCursor(javafx.scene.Cursor.OPEN_HAND);
 
         StackPane previewBox = new StackPane(preview);
@@ -2120,9 +2596,7 @@ public class Main extends Application {
         previewBox.setMinWidth(205);
         previewBox.setPrefHeight(275);
         previewBox.setStyle(
-                "-fx-background-color: #19072f;" +
-                        "-fx-border-color: #70419b;" +
-                        "-fx-border-width: 1px;"
+                "-fx-background-color: #19072f; -fx-border-color: #70419b; -fx-border-width: 1px;"
         );
 
         VBox details = new VBox(13);
@@ -2133,110 +2607,48 @@ public class Main extends Application {
         nameField.setPromptText("SKIN-NAME");
         nameField.setPrefHeight(42);
         nameField.setStyle(
-                "-fx-background-color: #32145a;" +
-                        "-fx-text-fill: white;" +
-                        "-fx-prompt-text-fill: #b89bd8;" +
-                        "-fx-border-color: #a45bff;" +
-                        "-fx-font-family: '" + uiFontFamily + "';" +
-                        "-fx-font-size: 17px;"
+                "-fx-background-color: #32145a; -fx-text-fill: white; -fx-prompt-text-fill: #b89bd8;" +
+                        "-fx-border-color: #a45bff; -fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 17px;"
         );
 
-        nameField.setOnAction(e ->
-                saveInlineSkinName(skin, nameField)
-        );
-
-        nameField.focusedProperty().addListener(
-                (obs, oldValue, focused) -> {
-                    if (!focused &&
-                            editingSkin == skin) {
-                        String newName = nameField.getText().trim();
-
-                        if (!newName.isEmpty()) {
-                            skin.name = newName;
-                            saveSkinMetadata(skin);
-                        }
-
-                        editingSkin = null;
-                        refreshSkinList();
-                    }
+        nameField.setOnAction(e -> saveInlineSkinName(skin, nameField));
+        nameField.focusedProperty().addListener((obs, oldValue, focused) -> {
+            if (!focused && editingSkin == skin) {
+                String newName = nameField.getText().trim();
+                if (!newName.isEmpty()) {
+                    skin.name = newName;
+                    saveSkinMetadata(skin);
                 }
-        );
+                editingSkin = null;
+                refreshSkinList();
+            }
+        });
 
-        Label modelLabel = smallCapsLabel(
-                "ARM-MODELL: " + skin.model.name(),
-                13,
-                Color.web("#cdb0ef")
-        );
-
+        Label modelLabel = smallCapsLabel("ARM-MODELL: " + skin.model.name(), 13, Color.web("#cdb0ef"));
         Label status = smallCapsLabel(
                 active ? "● AKTIVER SKIN" : "○ NICHT AUSGERÜSTET",
-                13,
-                active ? Color.web("#d6a5ff") : Color.web("#b89bd8")
+                13, active ? Color.web("#d6a5ff") : Color.web("#b89bd8")
         );
 
         HBox modelButtons = new HBox(9);
         modelButtons.setAlignment(Pos.CENTER_LEFT);
-
-        Button classicButton = createSkinButton(
-                "CLASSIC",
-                () -> changeSkinModel(skin, ArmModel.CLASSIC),
-                skin.model == ArmModel.CLASSIC
-        );
-
-        Button slimButton = createSkinButton(
-                "SLIM",
-                () -> changeSkinModel(skin, ArmModel.SLIM),
-                skin.model == ArmModel.SLIM
-        );
-
-        modelButtons.getChildren().addAll(
-                classicButton,
-                slimButton
-        );
+        Button classicButton = createSkinButton("CLASSIC", () -> changeSkinModel(skin, ArmModel.CLASSIC), skin.model == ArmModel.CLASSIC);
+        Button slimButton = createSkinButton("SLIM", () -> changeSkinModel(skin, ArmModel.SLIM), skin.model == ArmModel.SLIM);
+        modelButtons.getChildren().addAll(classicButton, slimButton);
 
         HBox actions = new HBox(9);
         actions.setAlignment(Pos.CENTER_LEFT);
+        Button equipButton = createSkinButton(active ? "BENUTZT" : "BENUTZEN", () -> equipSkin(skin), active);
+        Button deleteButton = createSkinButton("LÖSCHEN", () -> deleteSkin(skin), false);
+        Button renameButton = createSkinButton("NAME BEARBEITEN", () -> {
+            editingSkin = skin;
+            nameField.requestFocus();
+            nameField.selectAll();
+        }, false);
+        actions.getChildren().addAll(equipButton, renameButton, deleteButton);
 
-        Button equipButton = createSkinButton(
-                active ? "BENUTZT" : "BENUTZEN",
-                () -> equipSkin(skin),
-                active
-        );
-
-        Button deleteButton = createSkinButton(
-                "LÖSCHEN",
-                () -> deleteSkin(skin),
-                false
-        );
-
-        Button renameButton = createSkinButton(
-                "NAME BEARBEITEN",
-                () -> {
-                    editingSkin = skin;
-                    nameField.requestFocus();
-                    nameField.selectAll();
-                },
-                false
-        );
-
-        actions.getChildren().addAll(
-                equipButton,
-                renameButton,
-                deleteButton
-        );
-
-        details.getChildren().addAll(
-                nameField,
-                modelLabel,
-                status,
-                modelButtons,
-                actions
-        );
-
-        card.getChildren().addAll(
-                previewBox,
-                details
-        );
+        details.getChildren().addAll(nameField, modelLabel, status, modelButtons, actions);
+        card.getChildren().addAll(previewBox, details);
 
         return new VBox(card);
     }
@@ -2246,6 +2658,8 @@ public class Main extends Application {
         languageOverlay.setManaged(false);
         modsOverlay.setVisible(false);
         modsOverlay.setManaged(false);
+        profilesOverlay.setVisible(false);
+        profilesOverlay.setManaged(false);
         refreshSkinList();
         skinsOverlay.setVisible(true);
         skinsOverlay.setManaged(true);
@@ -2268,24 +2682,9 @@ public class Main extends Application {
     }
 
     private enum Language {
-        GERMAN,
-        GERMAN_AUSTRIA,
-        GERMAN_SWITZERLAND,
-        ENGLISH,
-        FRENCH,
-        FRENCH_SWITZERLAND,
-        SPANISH,
-        ITALIAN,
-        ITALIAN_SWITZERLAND,
-        ROMANSH,
-        PORTUGUESE,
-        DUTCH,
-        TURKISH,
-        POLISH,
-        SWEDISH,
-        DANISH,
-        NORWEGIAN,
-        FINNISH
+        GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND, ENGLISH, FRENCH, FRENCH_SWITZERLAND,
+        SPANISH, ITALIAN, ITALIAN_SWITZERLAND, ROMANSH, PORTUGUESE, DUTCH,
+        TURKISH, POLISH, SWEDISH, DANISH, NORWEGIAN, FINNISH
     }
 
     private Language currentLanguage = Language.GERMAN;
@@ -2311,7 +2710,6 @@ public class Main extends Application {
     private StackPane languageOverlay;
 
     private ComboBox<Language> languageSelector;
-
     private Label languageHeading;
     private Label languageInformation;
     private Label languageLabel;
@@ -2320,7 +2718,6 @@ public class Main extends Application {
 
     private String languageName(Language language) {
         if (language == null) return "";
-
         return switch (language) {
             case GERMAN -> "Deutsch";
             case GERMAN_AUSTRIA -> "Österreichisches Deutsch";
@@ -2385,7 +2782,6 @@ public class Main extends Application {
                 case SWEDISH, DANISH, NORWEGIAN -> "▣  1 INSTANS";
                 case FINNISH -> "▣  1 INSTANSSI";
             };
-
             case "☻  SPIELER  ▼" -> switch (currentLanguage) {
                 case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "☻  SPIELER  ▼";
                 case ENGLISH -> "☻  PLAYER  ▼";
@@ -2401,7 +2797,6 @@ public class Main extends Application {
                 case DANISH, NORWEGIAN -> "☻  SPILLER  ▼";
                 case FINNISH -> "☻  PELAAJA  ▼";
             };
-
             case "⚡ Spieler" -> switch (currentLanguage) {
                 case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "⚡ Spieler";
                 case ENGLISH -> "⚡ Player";
@@ -2417,7 +2812,6 @@ public class Main extends Application {
                 case DANISH, NORWEGIAN -> "⚡ Spiller";
                 case FINNISH -> "⚡ Pelaaja";
             };
-
             case "STARTEN                    ▼" -> switch (currentLanguage) {
                 case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "STARTEN                    ▼";
                 case ENGLISH -> "LAUNCH                    ▼";
@@ -2433,7 +2827,6 @@ public class Main extends Application {
                 case DANISH, NORWEGIAN -> "START                    ▼";
                 case FINNISH -> "KÄYNNISTÄ                    ▼";
             };
-
             case "Sprache ändern" -> switch (currentLanguage) {
                 case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "Sprache ändern";
                 case ENGLISH -> "Change language";
@@ -2450,39 +2843,22 @@ public class Main extends Application {
                 case NORWEGIAN -> "Bytt språk";
                 case FINNISH -> "Vaihda kieli";
             };
-
-            case "Wähle die Sprache aus, die im Levar Client verwendet werden soll." ->
-                    switch (currentLanguage) {
-                        case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND ->
-                                "Wähle die Sprache aus, die im Levar Client verwendet werden soll.";
-                        case ENGLISH ->
-                                "Choose the language you want to use in Levar Client.";
-                        case FRENCH, FRENCH_SWITZERLAND ->
-                                "Choisis la langue à utiliser dans Levar Client.";
-                        case SPANISH ->
-                                "Elige el idioma que quieres usar en Levar Client.";
-                        case ITALIAN, ITALIAN_SWITZERLAND ->
-                                "Scegli la lingua da usare in Levar Client.";
-                        case ROMANSH ->
-                                "Tscherna la lingua che ti vuls duvrar en Levar Client.";
-                        case PORTUGUESE ->
-                                "Escolhe o idioma que queres usar no Levar Client.";
-                        case DUTCH ->
-                                "Kies de taal die je wilt gebruiken in Levar Client.";
-                        case TURKISH ->
-                                "Levar Client'ta kullanmak istediğin dili seç.";
-                        case POLISH ->
-                                "Wybierz język, którego chcesz używać w Levar Client.";
-                        case SWEDISH ->
-                                "Välj språket du vill använda i Levar Client.";
-                        case DANISH ->
-                                "Vælg det sprog, du vil bruge i Levar Client.";
-                        case NORWEGIAN ->
-                                "Velg språket du vil bruke i Levar Client.";
-                        case FINNISH ->
-                                "Valitse kieli, jota haluat käyttää Levar Clientissä.";
-                    };
-
+            case "Wähle die Sprache aus, die im Levar Client verwendet werden soll." -> switch (currentLanguage) {
+                case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "Wähle die Sprache aus, die im Levar Client verwendet werden soll.";
+                case ENGLISH -> "Choose the language you want to use in Levar Client.";
+                case FRENCH, FRENCH_SWITZERLAND -> "Choisis la langue à utiliser dans Levar Client.";
+                case SPANISH -> "Elige el idioma que quieres usar en Levar Client.";
+                case ITALIAN, ITALIAN_SWITZERLAND -> "Scegli la lingua da usare in Levar Client.";
+                case ROMANSH -> "Tscherna la lingua che ti vuls duvrar en Levar Client.";
+                case PORTUGUESE -> "Escolhe o idioma que queres usar no Levar Client.";
+                case DUTCH -> "Kies de taal die je wilt gebruiken in Levar Client.";
+                case TURKISH -> "Levar Client'ta kullanmak istediğin dili seç.";
+                case POLISH -> "Wybierz język, którego chcesz używać w Levar Client.";
+                case SWEDISH -> "Välj språket du vill använda i Levar Client.";
+                case DANISH -> "Vælg det sprog, du vil bruge i Levar Client.";
+                case NORWEGIAN -> "Velg språket du vil bruke i Levar Client.";
+                case FINNISH -> "Valitse kieli, jota haluat käyttää Levar Clientissä.";
+            };
             case "Sprache auswählen" -> switch (currentLanguage) {
                 case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "Sprache auswählen";
                 case ENGLISH -> "Choose language";
@@ -2499,7 +2875,6 @@ public class Main extends Application {
                 case NORWEGIAN -> "Velg språk";
                 case FINNISH -> "Valitse kieli";
             };
-
             case "Ausgewählte Sprache" -> switch (currentLanguage) {
                 case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "Ausgewählte Sprache";
                 case ENGLISH -> "Selected language";
@@ -2516,7 +2891,6 @@ public class Main extends Application {
                 case NORWEGIAN -> "Valgt språk";
                 case FINNISH -> "Valittu kieli";
             };
-
             case "Abbrechen" -> switch (currentLanguage) {
                 case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "Abbrechen";
                 case ENGLISH -> "Cancel";
@@ -2533,7 +2907,6 @@ public class Main extends Application {
                 case NORWEGIAN -> "Avbryt";
                 case FINNISH -> "Peruuta";
             };
-
             case "SPIELEN" -> switch (currentLanguage) {
                 case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "SPIELEN";
                 case ENGLISH -> "PLAY";
@@ -2550,7 +2923,6 @@ public class Main extends Application {
                 case NORWEGIAN -> "SPILL";
                 case FINNISH -> "PELAA";
             };
-
             case "PROFIL" -> switch (currentLanguage) {
                 case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "PROFIL";
                 case ENGLISH -> "PROFILE";
@@ -2567,7 +2939,6 @@ public class Main extends Application {
                 case NORWEGIAN -> "PROFIL";
                 case FINNISH -> "PROFIILI";
             };
-
             case "SPRACHEN" -> switch (currentLanguage) {
                 case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "SPRACHEN";
                 case ENGLISH -> "LANGUAGES";
@@ -2584,7 +2955,6 @@ public class Main extends Application {
                 case NORWEGIAN -> "SPRÅK";
                 case FINNISH -> "KIELET";
             };
-
             case "EINSTELLUNGEN" -> switch (currentLanguage) {
                 case GERMAN, GERMAN_AUSTRIA, GERMAN_SWITZERLAND -> "EINSTELLUNGEN";
                 case ENGLISH -> "SETTINGS";
@@ -2601,20 +2971,17 @@ public class Main extends Application {
                 case NORWEGIAN -> "INNSTILLINGER";
                 case FINNISH -> "ASETUKSET";
             };
-
             default -> english;
         };
 
         if (currentLanguage == Language.GERMAN_SWITZERLAND) {
             result = result.replace("ß", "ss");
         }
-
         return result;
     }
 
     private void setLanguage(Language language) {
         if (language == null) return;
-
         currentLanguage = language;
         updateInterfaceLanguage();
     }
@@ -2623,7 +2990,6 @@ public class Main extends Application {
         languageOverlay = new StackPane();
         languageOverlay.setAlignment(Pos.TOP_LEFT);
         languageOverlay.setStyle("-fx-background-color: #16052d;");
-
         languageOverlay.setVisible(false);
         languageOverlay.setManaged(false);
         languageOverlay.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
@@ -2634,29 +3000,19 @@ public class Main extends Application {
         window.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         window.prefWidthProperty().bind(languageOverlay.widthProperty());
         window.prefHeightProperty().bind(languageOverlay.heightProperty());
-
         window.setStyle(
-                "-fx-background-color: #1b0835;" +
-                        "-fx-border-color: #a45bff;" +
-                        "-fx-border-width: 2px;" +
+                "-fx-background-color: #1b0835; -fx-border-color: #a45bff; -fx-border-width: 2px;" +
                         "-fx-effect: dropshadow(gaussian, rgba(0,0,0,0.8), 30, 0.4, 0, 8);"
         );
 
-        languageHeading = smallCapsLabel(
-                translate("Sprache ändern", "Change language"),
-                27, Color.WHITE
-        );
-
+        languageHeading = smallCapsLabel(translate("Sprache ändern", "Change language"), 27, Color.WHITE);
         languageHeading.setMaxWidth(Double.MAX_VALUE);
 
         languageInformation = smallCapsLabel(
-                translate(
-                        "Wähle die Sprache aus, die im Levar Client verwendet werden soll.",
-                        "Choose the language you want to use in Levar Client."
-                ),
+                translate("Wähle die Sprache aus, die im Levar Client verwendet werden soll.",
+                        "Choose the language you want to use in Levar Client."),
                 14, Color.web("#d0b4ff")
         );
-
         languageInformation.setWrapText(true);
         languageInformation.setMaxWidth(Double.MAX_VALUE);
 
@@ -2668,10 +3024,7 @@ public class Main extends Application {
         selectionBox.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(selectionBox, Priority.ALWAYS);
 
-        languageLabel = smallCapsLabel(
-                translate("Sprache auswählen", "Choose language"),
-                15, Color.web("#e8d7ff")
-        );
+        languageLabel = smallCapsLabel(translate("Sprache auswählen", "Choose language"), 15, Color.web("#e8d7ff"));
 
         languageSelector = new ComboBox<>();
         languageSelector.getItems().addAll(Language.values());
@@ -2679,96 +3032,58 @@ public class Main extends Application {
         languageSelector.setMaxWidth(Double.MAX_VALUE);
         languageSelector.setPrefHeight(48);
         languageSelector.setMinHeight(48);
-
         languageSelector.setConverter(new StringConverter<>() {
             @Override
             public String toString(Language language) {
                 return language == null ? "" : languageDisplay(language);
             }
-
             @Override
             public Language fromString(String value) {
                 if (value == null) return currentLanguage;
-
                 for (Language language : Language.values()) {
-                    if (languageDisplay(language).equals(value)) {
-                        return language;
-                    }
+                    if (languageDisplay(language).equals(value)) return language;
                 }
-
                 return currentLanguage;
             }
         });
-
         languageSelector.setStyle(
-                "-fx-background-color: #32145a;" +
-                        "-fx-border-color: #a45bff;" +
-                        "-fx-border-width: 1.5px;" +
-                        "-fx-background-radius: 0;" +
-                        "-fx-border-radius: 0;" +
-                        "-fx-font-size: 15px;" +
+                "-fx-background-color: #32145a; -fx-border-color: #a45bff; -fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 0; -fx-border-radius: 0; -fx-font-size: 15px;" +
                         "-fx-font-family: '" + uiFontFamily + "';"
         );
-
         languageSelector.setButtonCell(new ListCell<>() {
             @Override
             protected void updateItem(Language item, boolean empty) {
                 super.updateItem(item, empty);
-
                 if (empty || item == null) {
                     setText(null);
                 } else {
                     setText(languageDisplay(item));
                     setTextFill(Color.WHITE);
                 }
-
-                setStyle(
-                        "-fx-background-color: #32145a;" +
-                                "-fx-text-fill: white;" +
-                                "-fx-font-family: '" + uiFontFamily + "';" +
-                                "-fx-font-size: 15px;"
-                );
+                setStyle("-fx-background-color: #32145a; -fx-text-fill: white; -fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 15px;");
             }
         });
-
         languageSelector.setCellFactory(list -> new ListCell<>() {
             private void refreshCellStyle() {
                 if (isEmpty() || getItem() == null) {
                     setStyle("-fx-background-color: #32145a;");
                     return;
                 }
-
-                String backgroundColor = isHover()
-                        ? "#8548c5"
-                        : isSelected() ? "#60318f" : "#32145a";
-
-                setStyle(
-                        "-fx-background-color: " + backgroundColor + ";" +
-                                "-fx-text-fill: white;" +
-                                "-fx-padding: 13px 16px;" +
-                                "-fx-border-color: transparent transparent rgba(210,170,255,0.15) transparent;" +
-                                "-fx-font-family: '" + uiFontFamily + "';" +
-                                "-fx-font-size: 15px;"
-                );
+                String backgroundColor = isHover() ? "#8548c5" : isSelected() ? "#60318f" : "#32145a";
+                setStyle("-fx-background-color: " + backgroundColor + "; -fx-text-fill: white; -fx-padding: 13px 16px;" +
+                        "-fx-border-color: transparent transparent rgba(210,170,255,0.15) transparent;" +
+                        "-fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 15px;");
             }
-
             {
                 setPrefHeight(48);
                 setMinHeight(48);
-
-                hoverProperty().addListener((obs, oldValue, newValue) ->
-                        refreshCellStyle()
-                );
-
-                selectedProperty().addListener((obs, oldValue, newValue) ->
-                        refreshCellStyle()
-                );
+                hoverProperty().addListener((obs, oldValue, newValue) -> refreshCellStyle());
+                selectedProperty().addListener((obs, oldValue, newValue) -> refreshCellStyle());
             }
-
             @Override
             protected void updateItem(Language item, boolean empty) {
                 super.updateItem(item, empty);
-
                 if (empty || item == null) {
                     setText(null);
                     setGraphic(null);
@@ -2776,172 +3091,83 @@ public class Main extends Application {
                     setText(languageDisplay(item));
                     setTextFill(Color.WHITE);
                 }
-
                 refreshCellStyle();
             }
         });
-
-        languageSelector.setOnAction(e ->
-                updateSelectedLanguagePreview()
-        );
-
-        selectionBox.getChildren().addAll(
-                languageLabel,
-                languageSelector
-        );
+        languageSelector.setOnAction(e -> updateSelectedLanguagePreview());
+        selectionBox.getChildren().addAll(languageLabel, languageSelector);
 
         VBox previewBox = new VBox(10);
         previewBox.setAlignment(Pos.CENTER_LEFT);
         previewBox.setMinWidth(190);
         previewBox.setPrefWidth(190);
 
-        Label previewHeading = smallCapsLabel(
-                translate("Ausgewählte Sprache", "Selected language"),
-                15, Color.web("#e8d7ff")
-        );
-
+        Label previewHeading = smallCapsLabel(translate("Ausgewählte Sprache", "Selected language"), 15, Color.web("#e8d7ff"));
         StackPane previewContainer = new StackPane();
         previewContainer.setAlignment(Pos.CENTER_LEFT);
         previewContainer.setPadding(new Insets(0, 14, 0, 14));
         previewContainer.setPrefHeight(48);
         previewContainer.setMinHeight(48);
+        previewContainer.setStyle("-fx-background-color: #32145a; -fx-border-color: #a45bff; -fx-border-width: 1.5px;");
 
-        previewContainer.setStyle(
-                "-fx-background-color: #32145a;" +
-                        "-fx-border-color: #a45bff;" +
-                        "-fx-border-width: 1.5px;"
-        );
-
-        selectedLanguageValue = smallCapsLabel(
-                languageName(currentLanguage),
-                16, Color.WHITE
-        );
-
+        selectedLanguageValue = smallCapsLabel(languageName(currentLanguage), 16, Color.WHITE);
         selectedLanguageValue.setAlignment(Pos.CENTER_LEFT);
         previewContainer.getChildren().add(selectedLanguageValue);
+        previewBox.getChildren().addAll(previewHeading, previewContainer);
 
-        previewBox.getChildren().addAll(
-                previewHeading,
-                previewContainer
-        );
-
-        selectionArea.getChildren().addAll(
-                selectionBox,
-                previewBox
-        );
+        selectionArea.getChildren().addAll(selectionBox, previewBox);
 
         HBox buttons = new HBox(12);
         buttons.setAlignment(Pos.CENTER_RIGHT);
         buttons.setPadding(new Insets(8, 0, 0, 0));
 
         Button okButton = new Button("OK");
+        cancelLanguageButton = new Button(translate("Abbrechen", "Cancel"));
 
-        cancelLanguageButton = new Button(
-                translate("Abbrechen", "Cancel")
-        );
-
-        String normalButtonStyle =
-                "-fx-background-color: #7132b8;" +
-                        "-fx-text-fill: white;" +
-                        "-fx-font-size: 14px;" +
-                        "-fx-font-family: '" + uiFontFamily + "';" +
-                        "-fx-border-color: #c18aff;" +
-                        "-fx-border-width: 1px;" +
-                        "-fx-background-radius: 0;" +
-                        "-fx-border-radius: 0;" +
-                        "-fx-cursor: hand;" +
-                        "-fx-padding: 10px 24px;";
-
-        String hoverButtonStyle =
-                "-fx-background-color: #914ce0;" +
-                        "-fx-text-fill: white;" +
-                        "-fx-font-size: 14px;" +
-                        "-fx-font-family: '" + uiFontFamily + "';" +
-                        "-fx-border-color: white;" +
-                        "-fx-border-width: 1px;" +
-                        "-fx-background-radius: 0;" +
-                        "-fx-border-radius: 0;" +
-                        "-fx-cursor: hand;" +
-                        "-fx-padding: 10px 24px;";
+        String normalButtonStyle = "-fx-background-color: #7132b8; -fx-text-fill: white; -fx-font-size: 14px;" +
+                "-fx-font-family: '" + uiFontFamily + "'; -fx-border-color: #c18aff; -fx-border-width: 1px;" +
+                "-fx-background-radius: 0; -fx-border-radius: 0; -fx-cursor: hand; -fx-padding: 10px 24px;";
+        String hoverButtonStyle = "-fx-background-color: #914ce0; -fx-text-fill: white; -fx-font-size: 14px;" +
+                "-fx-font-family: '" + uiFontFamily + "'; -fx-border-color: white; -fx-border-width: 1px;" +
+                "-fx-background-radius: 0; -fx-border-radius: 0; -fx-cursor: hand; -fx-padding: 10px 24px;";
 
         okButton.setStyle(normalButtonStyle);
         cancelLanguageButton.setStyle(normalButtonStyle);
-
-        okButton.setOnMouseEntered(e ->
-                okButton.setStyle(hoverButtonStyle)
-        );
-
-        okButton.setOnMouseExited(e ->
-                okButton.setStyle(normalButtonStyle)
-        );
-
-        cancelLanguageButton.setOnMouseEntered(e ->
-                cancelLanguageButton.setStyle(hoverButtonStyle)
-        );
-
-        cancelLanguageButton.setOnMouseExited(e ->
-                cancelLanguageButton.setStyle(normalButtonStyle)
-        );
+        okButton.setOnMouseEntered(e -> okButton.setStyle(hoverButtonStyle));
+        okButton.setOnMouseExited(e -> okButton.setStyle(normalButtonStyle));
+        cancelLanguageButton.setOnMouseEntered(e -> cancelLanguageButton.setStyle(hoverButtonStyle));
+        cancelLanguageButton.setOnMouseExited(e -> cancelLanguageButton.setStyle(normalButtonStyle));
 
         okButton.setOnAction(e -> {
             Language selected = languageSelector.getValue();
-
-            if (selected != null) {
-                setLanguage(selected);
-            }
-
+            if (selected != null) setLanguage(selected);
             closeLanguageOverlay();
         });
+        cancelLanguageButton.setOnAction(e -> closeLanguageOverlay());
+        buttons.getChildren().addAll(cancelLanguageButton, okButton);
 
-        cancelLanguageButton.setOnAction(e ->
-                closeLanguageOverlay()
-        );
-
-        buttons.getChildren().addAll(
-                cancelLanguageButton,
-                okButton
-        );
-
-        window.getChildren().addAll(
-                languageHeading,
-                languageInformation,
-                selectionArea,
-                buttons
-        );
-
+        window.getChildren().addAll(languageHeading, languageInformation, selectionArea, buttons);
         languageOverlay.getChildren().add(window);
-
         languageOverlay.setOnMouseClicked(e -> {
-            if (e.getTarget() == languageOverlay) {
-                closeLanguageOverlay();
-            }
+            if (e.getTarget() == languageOverlay) closeLanguageOverlay();
         });
     }
 
     private void updateSelectedLanguagePreview() {
-        if (selectedLanguageValue == null || languageSelector == null) {
-            return;
-        }
-
+        if (selectedLanguageValue == null || languageSelector == null) return;
         Language selected = languageSelector.getValue();
-
-        selectedLanguageValue.setGraphic(
-                smallCaps(
-                        languageName(selected),
-                        16,
-                        Color.WHITE
-                )
-        );
+        selectedLanguageValue.setGraphic(smallCaps(languageName(selected), 16, Color.WHITE));
     }
 
     private void openLanguageOverlay() {
         languageSelector.setValue(currentLanguage);
         updateSelectedLanguagePreview();
-
         skinsOverlay.setVisible(false);
         skinsOverlay.setManaged(false);
         modsOverlay.setVisible(false);
         modsOverlay.setManaged(false);
+        profilesOverlay.setVisible(false);
+        profilesOverlay.setManaged(false);
         languageOverlay.setVisible(true);
         languageOverlay.setManaged(true);
         languageOverlay.toFront();
@@ -2953,85 +3179,42 @@ public class Main extends Application {
     }
 
     private void updateInterfaceLanguage() {
-        brand.setGraphic(
-                smallCaps("LEVAR CLIENT", 30, Color.WHITE)
-        );
+        brand.setText("");
+        brand.setGraphic(null);
 
-        version.setGraphic(
-                smallCaps("v1.0", 17, Color.web("#d0b4ff"))
-        );
+        Label comet = new Label("\u2604");
+        comet.setFont(Font.font("Segoe UI Symbol", 34));
+        comet.setTextFill(Color.WHITE);
+        brand.setGraphic(comet);
 
-        instance.setGraphic(
-                smallCaps(
-                        translate("▣  1 INSTANZ", "▣  1 INSTANCE"),
-                        18, Color.web("#eee0ff")
-                )
-        );
+        version.setText("");
+        version.setGraphic(null);
+        version.setVisible(false);
+        version.setManaged(false);
 
-        player.setGraphic(
-                smallCaps(
-                        translate("＋  ACCOUNT ADDEN", "＋  ADD ACCOUNT"),
-                        16, Color.WHITE
-                )
-        );
-
-        playerName.setGraphic(
-                smallCaps(
-                        translate("⚡ Spieler", "⚡ Player"),
-                        55, Color.WHITE
-                )
-        );
-
-        server.setGraphic(
-                smallCaps("LEVAR CLIENT", 18, Color.web("#e0caff"))
-        );
-
-        launch.setGraphic(
-                smallCaps(
-                        translate("STARTEN                    ▼", "LAUNCH                    ▼"),
-                        31, Color.WHITE
-                )
-        );
+        instance.setGraphic(smallCaps(translate("▣  1 INSTANZ", "▣  1 INSTANCE"), 18, Color.web("#eee0ff")));
+        player.setGraphic(smallCaps(translate("＋  ACCOUNT ADDEN", "＋  ADD ACCOUNT"), 16, Color.WHITE));
+        playerName.setGraphic(smallCaps(translate("⚡ Spieler", "⚡ Player"), 55, Color.WHITE));
+        server.setGraphic(smallCaps("LEVAR CLIENT", 18, Color.web("#e0caff")));
+        launch.setGraphic(smallCaps(translate("STARTEN                    ▼", "LAUNCH                    ▼"), 31, Color.WHITE));
 
         updateSelectedProfileLabel();
-        selectedVersion.setGraphic(
-                smallCaps(selectedVersion.getText(), 18, Color.web("#e0caff"))
-        );
 
         if (languageHeading != null) {
-            languageHeading.setGraphic(
-                    smallCaps(
-                            translate("Sprache ändern", "Change language"),
-                            27, Color.WHITE
-                    )
-            );
+            languageHeading.setGraphic(smallCaps(translate("Sprache ändern", "Change language"), 27, Color.WHITE));
         }
-
         if (languageInformation != null) {
-            languageInformation.setGraphic(
-                    smallCaps(
-                            translate(
-                                    "Wähle die Sprache aus, die im Levar Client verwendet werden soll.",
-                                    "Choose the language you want to use in Levar Client."
-                            ),
-                            14, Color.web("#d0b4ff")
-                    )
-            );
+            languageInformation.setGraphic(smallCaps(
+                    translate("Wähle die Sprache aus, die im Levar Client verwendet werden soll.",
+                            "Choose the language you want to use in Levar Client."),
+                    14, Color.web("#d0b4ff")
+            ));
         }
-
         if (languageLabel != null) {
-            languageLabel.setGraphic(
-                    smallCaps(
-                            translate("Sprache auswählen", "Choose language"),
-                            15, Color.web("#e8d7ff")
-                    )
-            );
+            languageLabel.setGraphic(smallCaps(translate("Sprache auswählen", "Choose language"), 15, Color.web("#e8d7ff")));
         }
-
         if (cancelLanguageButton != null) {
-            cancelLanguageButton.setText(
-                    translate("Abbrechen", "Cancel")
-            );
+            cancelLanguageButton.setText(translate("Abbrechen", "Cancel"));
         }
 
         updateNavigationLanguage();
@@ -3049,21 +3232,19 @@ public class Main extends Application {
         };
 
         String[] ids = {
-                "PLAY",
-                "PROFILE",
-                "MODS",
-                "SKINS",
-                "COSMETICS",
-                "LANGUAGES",
-                "SETTINGS"
+                "PLAY", "PROFILE", "MODS", "SKINS", "COSMETICS", "LANGUAGES", "SETTINGS"
         };
 
+        if (navigation == null) {
+            navigation = new HBox();
+        }
+        navigation.setAlignment(Pos.CENTER);
+        navigation.setSpacing(15);
+        navigation.setTranslateX(18);
         navigation.getChildren().clear();
 
         for (int i = 0; i < ids.length; i++) {
-            navigation.getChildren().add(
-                    nav(ids[i], names[i])
-            );
+            navigation.getChildren().add(nav(ids[i], names[i]));
         }
     }
 
@@ -3071,110 +3252,51 @@ public class Main extends Application {
         return Font.font(uiFontFamily, size);
     }
 
-    private TextFlow smallCaps(
-            String input,
-            double size,
-            Color color
-    ) {
+    private TextFlow smallCaps(String input, double size, Color color) {
         TextFlow flow = new TextFlow();
         flow.setTextAlignment(TextAlignment.CENTER);
-
         Text text = new Text(input);
         text.setFont(uiFont(size));
         text.setFill(color);
-
         flow.getChildren().add(text);
         return flow;
     }
 
-    private Label smallCapsLabel(
-            String input,
-            double size,
-            Color color
-    ) {
+    private Label smallCapsLabel(String input, double size, Color color) {
         Label label = new Label();
-
         label.setGraphic(smallCaps(input, size, color));
-        label.setContentDisplay(
-                javafx.scene.control.ContentDisplay.GRAPHIC_ONLY
-        );
+        label.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
         label.setAlignment(Pos.CENTER_LEFT);
-
         return label;
     }
 
     private static class Star {
         double x, y, size, phase, speed;
-
         Star(double x, double y, double size, double phase, double speed) {
-            this.x = x;
-            this.y = y;
-            this.size = size;
-            this.phase = phase;
-            this.speed = speed;
+            this.x = x; this.y = y; this.size = size; this.phase = phase; this.speed = speed;
         }
     }
 
     private static class Meteor {
-        double startX, startY;
-        double speedX, speedY;
-        double curveAmplitude;
-        double curveFrequency;
-        double phase;
-        double age;
-        double duration;
-        double tailDuration;
-        double opacity;
-        double headSize;
-
-        Meteor(
-                double startX, double startY,
-                double speedX, double speedY,
-                double curveAmplitude, double curveFrequency,
-                double phase, double duration,
-                double tailDuration, double opacity,
-                double headSize
-        ) {
-            this.startX = startX;
-            this.startY = startY;
-            this.speedX = speedX;
-            this.speedY = speedY;
-            this.curveAmplitude = curveAmplitude;
-            this.curveFrequency = curveFrequency;
-            this.phase = phase;
-            this.duration = duration;
-            this.tailDuration = tailDuration;
-            this.opacity = opacity;
-            this.headSize = headSize;
+        double startX, startY, speedX, speedY, curveAmplitude, curveFrequency, phase, age, duration, tailDuration, opacity, headSize;
+        Meteor(double startX, double startY, double speedX, double speedY,
+               double curveAmplitude, double curveFrequency, double phase, double duration,
+               double tailDuration, double opacity, double headSize) {
+            this.startX = startX; this.startY = startY; this.speedX = speedX; this.speedY = speedY;
+            this.curveAmplitude = curveAmplitude; this.curveFrequency = curveFrequency;
+            this.phase = phase; this.duration = duration; this.tailDuration = tailDuration;
+            this.opacity = opacity; this.headSize = headSize;
         }
     }
 
     private static class Petal {
-        double x, y;
-        double velocityX, velocityY;
-        double rotation, rotationSpeed;
-        double size;
-        double phase;
-        double opacity;
-        double sway;
-
-        Petal(
-                double x, double y,
-                double velocityX, double velocityY,
-                double rotation, double rotationSpeed,
-                double size, double phase,
-                double opacity, double sway
-        ) {
-            this.x = x;
-            this.y = y;
-            this.velocityX = velocityX;
-            this.velocityY = velocityY;
-            this.rotation = rotation;
-            this.rotationSpeed = rotationSpeed;
-            this.size = size;
-            this.phase = phase;
-            this.opacity = opacity;
-            this.sway = sway;
+        double x, y, velocityX, velocityY, rotation, rotationSpeed, size, phase, opacity, sway;
+        Petal(double x, double y, double velocityX, double velocityY,
+              double rotation, double rotationSpeed, double size, double phase,
+              double opacity, double sway) {
+            this.x = x; this.y = y; this.velocityX = velocityX; this.velocityY = velocityY;
+            this.rotation = rotation; this.rotationSpeed = rotationSpeed;
+            this.size = size; this.phase = phase; this.opacity = opacity; this.sway = sway;
         }
     }
 
@@ -3185,21 +3307,14 @@ public class Main extends Application {
 
         if (fontUrl != null) {
             Font loaded = Font.loadFont(fontUrl.toExternalForm(), 14);
-
             if (loaded != null) {
                 uiFontFamily = loaded.getFamily();
-                System.out.println(
-                        "SmallCaps-Schrift erfolgreich geladen: " + uiFontFamily
-                );
+                System.out.println("SmallCaps-Schrift erfolgreich geladen: " + uiFontFamily);
             } else {
-                System.out.println(
-                        "FEHLER: smallcaps.ttf konnte nicht geladen werden!"
-                );
+                System.out.println("FEHLER: smallcaps.ttf konnte nicht geladen werden!");
             }
         } else {
-            System.out.println(
-                    "FEHLER: /fonts/smallcaps.ttf nicht gefunden!"
-            );
+            System.out.println("FEHLER: /fonts/smallcaps.ttf nicht gefunden!");
         }
 
         initializeSkinStorage();
@@ -3208,19 +3323,13 @@ public class Main extends Application {
         appRoot = new StackPane();
         appRoot.setStyle("-fx-background-color: #16052d;");
 
-        var imageStream = getClass().getResourceAsStream(
-                "/images/levar-background.png"
-        );
-
+        var imageStream = getClass().getResourceAsStream("/images/levar-background.png");
         if (imageStream == null) {
-            throw new IllegalStateException(
-                    "Hintergrundbild nicht gefunden: /images/levar-background.png"
-            );
+            throw new IllegalStateException("Hintergrundbild nicht gefunden: /images/levar-background.png");
         }
 
         Image backgroundImage = new Image(imageStream);
         ImageView background = new ImageView(backgroundImage);
-
         background.setPreserveRatio(false);
         background.fitWidthProperty().bind(appRoot.widthProperty());
         background.fitHeightProperty().bind(appRoot.heightProperty());
@@ -3231,48 +3340,39 @@ public class Main extends Application {
 
         BorderPane ui = new BorderPane();
         ui.setStyle("-fx-background-color: transparent;");
-
-        appRoot.getChildren().addAll(
-                background,
-                animationCanvas,
-                ui
-        );
+        appRoot.getChildren().addAll(background, animationCanvas, ui);
 
         HBox topbar = new HBox(7);
         topbar.setAlignment(Pos.CENTER_LEFT);
         topbar.setPadding(new Insets(8, 14, 8, 20));
         topbar.setPrefHeight(96);
         topbar.setMinHeight(96);
-
         topbar.setStyle(
                 "-fx-background-color: rgba(18, 4, 48, 0.78);" +
                         "-fx-border-color: rgba(180, 100, 255, 0.65);" +
                         "-fx-border-width: 0 0 1px 0;"
         );
 
-        brand = smallCapsLabel("LEVAR CLIENT", 30, Color.WHITE);
-        version = smallCapsLabel("v1.0", 17, Color.web("#d0b4ff"));
+        brand = new Label();
+        Image cometImage = new Image(getClass().getResourceAsStream("/images/comet.png"));
+        ImageView cometView = new ImageView(cometImage);
+        cometView.setFitWidth(130);
+        cometView.setFitHeight(130);
+        cometView.setPreserveRatio(true);
+        cometView.setSmooth(false);
+        brand.setText("");
+        brand.setGraphic(cometView);
 
-        VBox brandBox = new VBox(2, brand, version);
-        brandBox.setAlignment(Pos.CENTER_LEFT);
-        brandBox.setMinWidth(190);
-        brandBox.setPrefWidth(190);
+        version = new Label("");
+        version.setVisible(false);
+        version.setManaged(false);
 
-        navigation = new HBox(4);
-        navigation.setAlignment(Pos.CENTER);
-
-        instance = smallCapsLabel(
-                "▣  1 INSTANZ", 18, Color.web("#eee0ff")
-        );
-
+        instance = smallCapsLabel("▣  1 INSTANZ", 18, Color.web("#eee0ff"));
         instance.setAlignment(Pos.CENTER);
         instance.setMinHeight(52);
         instance.setPrefHeight(52);
         instance.setPadding(new Insets(0, 10, 0, 10));
-        instance.setStyle(
-                "-fx-background-color: rgba(65, 25, 120, 0.8);" +
-                        "-fx-border-color: #a45bff;"
-        );
+        instance.setStyle("-fx-background-color: rgba(65, 25, 120, 0.8); -fx-border-color: #a45bff;");
 
         player = new Button("＋  ACCOUNT ADDEN");
         player.setAlignment(Pos.CENTER);
@@ -3289,10 +3389,11 @@ public class Main extends Application {
         Region topSpace = new Region();
         HBox.setHgrow(topSpace, Priority.ALWAYS);
 
-        topbar.getChildren().addAll(
-                brandBox, navigation, topSpace, instance, player
-        );
-
+        HBox brandBox = new HBox();
+        brandBox.setAlignment(Pos.CENTER_LEFT);
+        brandBox.getChildren().add(brand);
+        brandBox.setMinWidth(100);
+        topbar.getChildren().addAll(brandBox, navigation, topSpace, instance, player);
         ui.setTop(topbar);
 
         VBox characterArea = new VBox(4);
@@ -3300,13 +3401,8 @@ public class Main extends Application {
         characterArea.setPadding(new Insets(10, 20, 10, 20));
 
         playerName = new Label();
-        playerName.setGraphic(
-                smallCaps("⚡ Spieler", 55, Color.WHITE)
-        );
-
-        playerName.setContentDisplay(
-                javafx.scene.control.ContentDisplay.GRAPHIC_ONLY
-        );
+        playerName.setGraphic(smallCaps("⚡ Spieler", 55, Color.WHITE));
+        playerName.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
 
         mainSkinPreview = createSkinCanvas(360, 500);
         double[] mainSkinRotation = {-12};
@@ -3322,21 +3418,17 @@ public class Main extends Application {
             mainSkinPreview.setCursor(javafx.scene.Cursor.CLOSED_HAND);
             e.consume();
         });
-
         mainSkinPreview.setOnMouseDragged(e -> {
             if (!mainDragging[0]) return;
-            mainSkinRotation[0] = mainDragStartRotation[0] +
-                    (e.getSceneX() - mainDragStartX[0]) * 0.8;
+            mainSkinRotation[0] = mainDragStartRotation[0] + (e.getSceneX() - mainDragStartX[0]) * 0.8;
             mainSkinPreview.setRotation(mainSkinRotation[0]);
             e.consume();
         });
-
         mainSkinPreview.setOnMouseReleased(e -> {
             mainDragging[0] = false;
             mainSkinPreview.setCursor(javafx.scene.Cursor.OPEN_HAND);
             e.consume();
         });
-
         mainSkinPreview.setOnMouseExited(e -> {
             if (!mainDragging[0]) mainSkinPreview.setCursor(javafx.scene.Cursor.OPEN_HAND);
         });
@@ -3352,52 +3444,32 @@ public class Main extends Application {
                         "-fx-effect: dropshadow(gaussian, #a45bff, 25, 0.5, 0, 0);"
         );
 
-        characterContainer.getChildren().addAll(
-                mainSkinPlaceholder,
-                mainSkinPreview
-        );
-
+        characterContainer.getChildren().addAll(mainSkinPlaceholder, mainSkinPreview);
         mainSkinPreview.setVisible(false);
 
-        server = smallCapsLabel(
-                "LEVAR CLIENT", 18, Color.web("#e0caff")
-        );
+        server = smallCapsLabel("LEVAR CLIENT", 18, Color.web("#e0caff"));
 
         launch = new Button();
-
-        launch.setGraphic(
-                smallCaps("STARTEN                    ▼", 31, Color.WHITE)
-        );
-
-        launch.setContentDisplay(
-                javafx.scene.control.ContentDisplay.GRAPHIC_ONLY
-        );
-
+        launch.setGraphic(smallCaps("STARTEN                    ▼", 31, Color.WHITE));
+        launch.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
         launch.setPrefSize(350, 78);
-
         launch.setStyle(primaryButtonStyle(false));
         launch.setOnMouseEntered(event -> launch.setStyle(primaryButtonStyle(true)));
         launch.setOnMouseExited(event -> launch.setStyle(primaryButtonStyle(false)));
         launch.setOnAction(event -> handlePlayRequest());
 
-        selectedVersion = smallCapsLabel(
-                "LEVAR CLIENT 1.21.10", 18, Color.web("#e0caff")
-        );
+        selectedVersion = smallCapsLabel("LEVAR CLIENT 1.21.10", 18, Color.web("#e0caff"));
         updateSelectedProfileLabel();
 
         VBox launchArea = new VBox(0, launch, selectedVersion);
         launchArea.setAlignment(Pos.CENTER);
-
-        characterArea.getChildren().addAll(
-                playerName,
-                characterContainer,
-                launchArea,
-                server
-        );
+        characterArea.getChildren().addAll(playerName, characterContainer, launchArea, server);
 
         createLanguageOverlay();
         createSkinsOverlay();
         createModsOverlay();
+        createProfilesOverlay();
+        createCreateProfileOverlay();
 
         StackPane contentArea = new StackPane();
         contentArea.setMinSize(0, 0);
@@ -3405,7 +3477,9 @@ public class Main extends Application {
                 characterArea,
                 languageOverlay,
                 skinsOverlay,
-                modsOverlay
+                modsOverlay,
+                profilesOverlay,
+                createProfileOverlay
         );
         ui.setCenter(contentArea);
 
@@ -3414,11 +3488,9 @@ public class Main extends Application {
         initializeStars();
         initializeMeteors();
         initializePetals();
-
         startBackgroundAnimation(animationCanvas);
 
         Scene scene = new Scene(appRoot, 1659, 890);
-
         stage.setTitle("Levar Client");
         stage.setMinWidth(1350);
         stage.setMinHeight(650);
@@ -3428,39 +3500,25 @@ public class Main extends Application {
 
     private void initializeStars() {
         stars.clear();
-
         for (int i = 0; i < 220; i++) {
-            double x;
-            double y;
-
+            double x, y;
             do {
                 x = random.nextDouble();
                 y = random.nextDouble() * 0.59;
             } while (isMoonArea(x, y));
-
-            stars.add(new Star(
-                    x, y,
-                    0.7 + random.nextDouble() * 1.8,
-                    random.nextDouble() * Math.PI * 2,
-                    0.18 + random.nextDouble() * 0.75
-            ));
+            stars.add(new Star(x, y, 0.7 + random.nextDouble() * 1.8,
+                    random.nextDouble() * Math.PI * 2, 0.18 + random.nextDouble() * 0.75));
         }
     }
 
     private boolean isMoonArea(double x, double y) {
-        return x > 0.075 && x < 0.145 &&
-                y > 0.075 && y < 0.19;
+        return x > 0.075 && x < 0.145 && y > 0.075 && y < 0.19;
     }
 
     private void initializeMeteors() {
         meteors.clear();
-
         for (int i = 0; i < 5; i++) {
-            Meteor meteor = createMeteor(
-                    random.nextDouble(),
-                    random.nextDouble() * SKY_BOTTOM
-            );
-
+            Meteor meteor = createMeteor(random.nextDouble(), random.nextDouble() * SKY_BOTTOM);
             meteor.age = random.nextDouble() * 2.0;
             meteors.add(meteor);
         }
@@ -3468,38 +3526,25 @@ public class Main extends Application {
 
     private Meteor createMeteor(double x, double y) {
         double direction = random.nextBoolean() ? 1.0 : -1.0;
-
         double speedX = direction * (0.075 + random.nextDouble() * 0.075);
         double speedY = 0.14 + random.nextDouble() * 0.075;
-
-        return new Meteor(
-                x, y, speedX, speedY,
-                0.025 + random.nextDouble() * 0.045,
-                1.5 + random.nextDouble() * 1.4,
-                random.nextDouble() * Math.PI * 2,
-                4.5 + random.nextDouble() * 3.0,
-                0.45 + random.nextDouble() * 0.25,
-                0.75 + random.nextDouble() * 0.25,
-                2.5 + random.nextDouble() * 2.0
-        );
+        return new Meteor(x, y, speedX, speedY,
+                0.025 + random.nextDouble() * 0.045, 1.5 + random.nextDouble() * 1.4,
+                random.nextDouble() * Math.PI * 2, 4.5 + random.nextDouble() * 3.0,
+                0.45 + random.nextDouble() * 0.25, 0.75 + random.nextDouble() * 0.25,
+                2.5 + random.nextDouble() * 2.0);
     }
 
-    private Point2D meteorPosition(
-            Meteor meteor, double time, double width, double height
-    ) {
+    private Point2D meteorPosition(Meteor meteor, double time, double width, double height) {
         double curveX = meteor.curveAmplitude *
-                (Math.sin(time * meteor.curveFrequency + meteor.phase)
-                        - Math.sin(meteor.phase));
-
+                (Math.sin(time * meteor.curveFrequency + meteor.phase) - Math.sin(meteor.phase));
         double normalizedX = meteor.startX + meteor.speedX * time + curveX;
         double normalizedY = meteor.startY + meteor.speedY * time;
-
         return new Point2D(normalizedX * width, normalizedY * height);
     }
 
     private void initializePetals() {
         petals.clear();
-
         for (int i = 0; i < 35; i++) {
             Petal petal = createPetal();
             petal.y = random.nextDouble() * 0.65;
@@ -3509,29 +3554,12 @@ public class Main extends Application {
 
     private Petal createPetal() {
         boolean rightTree = random.nextBoolean();
-
-        double x;
-        double y;
-
-        if (rightTree) {
-            x = 0.73 + random.nextDouble() * 0.25;
-            y = 0.04 + random.nextDouble() * 0.34;
-        } else {
-            x = random.nextDouble() * 0.24;
-            y = 0.20 + random.nextDouble() * 0.35;
-        }
-
-        return new Petal(
-                x, y,
-                (random.nextDouble() - 0.5) * 0.045,
-                0.025 + random.nextDouble() * 0.045,
-                random.nextDouble() * 360,
-                (random.nextDouble() - 0.5) * 100,
-                3.5 + random.nextDouble() * 5.0,
-                random.nextDouble() * Math.PI * 2,
-                0.65 + random.nextDouble() * 0.35,
-                0.012 + random.nextDouble() * 0.025
-        );
+        double x = rightTree ? 0.73 + random.nextDouble() * 0.25 : random.nextDouble() * 0.24;
+        double y = rightTree ? 0.04 + random.nextDouble() * 0.34 : 0.20 + random.nextDouble() * 0.35;
+        return new Petal(x, y, (random.nextDouble() - 0.5) * 0.045, 0.025 + random.nextDouble() * 0.045,
+                random.nextDouble() * 360, (random.nextDouble() - 0.5) * 100,
+                3.5 + random.nextDouble() * 5.0, random.nextDouble() * Math.PI * 2,
+                0.65 + random.nextDouble() * 0.35, 0.012 + random.nextDouble() * 0.025);
     }
 
     private void startBackgroundAnimation(Canvas canvas) {
@@ -3543,81 +3571,48 @@ public class Main extends Application {
             public void handle(long now) {
                 double width = canvas.getWidth();
                 double height = canvas.getHeight();
-
                 if (width <= 0 || height <= 0) return;
 
-                double delta = 0;
-
-                if (lastFrame[0] != 0) {
-                    delta = Math.min(
-                            (now - lastFrame[0]) / 1_000_000_000.0,
-                            0.05
-                    );
-                }
-
+                double delta = lastFrame[0] == 0 ? 0 : Math.min((now - lastFrame[0]) / 1_000_000_000.0, 0.05);
                 lastFrame[0] = now;
 
                 gc.clearRect(0, 0, width, height);
-
                 drawStars(gc, width, height, now);
                 updateAndDrawMeteors(gc, width, height, delta);
                 updateAndDrawPetals(gc, width, height, delta, now);
                 drawFloorLeds(gc, width, height, now);
             }
         };
-
         timer.start();
     }
 
-    private void drawStars(
-            GraphicsContext gc, double width, double height, long now
-    ) {
+    private void drawStars(GraphicsContext gc, double width, double height, long now) {
         double time = now / 1_000_000_000.0;
-
         for (Star star : stars) {
-            double wave = Math.sin(time * star.speed + star.phase);
-            double alpha = (wave + 1.0) / 2.0;
+            double alpha = (Math.sin(time * star.speed + star.phase) + 1.0) / 2.0;
             alpha = alpha * alpha;
-
-            double x = star.x * width;
-            double y = star.y * height;
-
             gc.setGlobalAlpha(alpha);
             gc.setFill(Color.WHITE);
             gc.setEffect(new Glow(0.45));
-            gc.fillOval(x, y, star.size, star.size);
+            gc.fillOval(star.x * width, star.y * height, star.size, star.size);
             gc.setEffect(null);
         }
-
         gc.setGlobalAlpha(1.0);
     }
 
-    private void updateAndDrawMeteors(
-            GraphicsContext gc, double width, double height, double delta
-    ) {
+    private void updateAndDrawMeteors(GraphicsContext gc, double width, double height, double delta) {
         double skyLimit = height * SKY_BOTTOM;
-
         for (Meteor meteor : meteors) {
             meteor.age += delta;
-
-            Point2D head = meteorPosition(
-                    meteor, meteor.age, width, height
-            );
-
+            Point2D head = meteorPosition(meteor, meteor.age, width, height);
             double x = head.getX();
             double y = head.getY();
 
             drawMeteorTrail(gc, meteor, width, height);
             drawMeteorHead(gc, meteor, x, y);
 
-            if (y > skyLimit + 50 || x < -100 ||
-                    x > width + 100 || meteor.age > meteor.duration) {
-
-                Meteor replacement = createMeteor(
-                        random.nextDouble(),
-                        -0.05 - random.nextDouble() * 0.35
-                );
-
+            if (y > skyLimit + 50 || x < -100 || x > width + 100 || meteor.age > meteor.duration) {
+                Meteor replacement = createMeteor(random.nextDouble(), -0.05 - random.nextDouble() * 0.35);
                 meteor.startX = replacement.startX;
                 meteor.startY = replacement.startY;
                 meteor.speedX = replacement.speedX;
@@ -3632,120 +3627,83 @@ public class Main extends Application {
                 meteor.age = 0;
             }
         }
-
         gc.setEffect(null);
         gc.setGlobalAlpha(1.0);
     }
 
-    private void drawMeteorTrail(
-            GraphicsContext gc, Meteor meteor, double width, double height
-    ) {
+    private void drawMeteorTrail(GraphicsContext gc, Meteor meteor, double width, double height) {
         int segments = 24;
         double segmentTime = meteor.tailDuration / segments;
-
         for (int i = 0; i < segments; i++) {
             double headTime = meteor.age - i * segmentTime;
             double tailTime = meteor.age - (i + 1) * segmentTime;
-
             if (tailTime < 0) continue;
 
-            Point2D pointA = meteorPosition(
-                    meteor, headTime, width, height
-            );
-
-            Point2D pointB = meteorPosition(
-                    meteor, tailTime, width, height
-            );
-
+            Point2D pointA = meteorPosition(meteor, headTime, width, height);
+            Point2D pointB = meteorPosition(meteor, tailTime, width, height);
             double progress = (i + 0.5) / segments;
             double fade = Math.pow(1.0 - progress, 1.45);
             double alpha = meteor.opacity * fade;
-
-            double thickness = 0.45 + 4.8 *
-                    Math.pow(1.0 - progress, 1.25);
-
-            double x1 = pointA.getX();
-            double y1 = pointA.getY();
-            double x2 = pointB.getX();
-            double y2 = pointB.getY();
+            double thickness = 0.45 + 4.8 * Math.pow(1.0 - progress, 1.25);
 
             gc.setGlobalAlpha(alpha * 0.22);
             gc.setStroke(Color.web("#bd76ff"));
             gc.setLineWidth(thickness * 3.4);
             gc.setLineCap(javafx.scene.shape.StrokeLineCap.ROUND);
             gc.setEffect(new Glow(1.0));
-            gc.strokeLine(x1, y1, x2, y2);
+            gc.strokeLine(pointA.getX(), pointA.getY(), pointB.getX(), pointB.getY());
 
             gc.setGlobalAlpha(alpha * 0.55);
             gc.setStroke(Color.web("#d9b8ff"));
             gc.setLineWidth(thickness * 1.7);
             gc.setEffect(new Glow(0.8));
-            gc.strokeLine(x1, y1, x2, y2);
+            gc.strokeLine(pointA.getX(), pointA.getY(), pointB.getX(), pointB.getY());
 
             gc.setGlobalAlpha(alpha * 0.95);
             gc.setStroke(Color.WHITE);
             gc.setLineWidth(Math.max(0.35, thickness * 0.42));
             gc.setEffect(new Glow(0.55));
-            gc.strokeLine(x1, y1, x2, y2);
+            gc.strokeLine(pointA.getX(), pointA.getY(), pointB.getX(), pointB.getY());
         }
-
         gc.setGlobalAlpha(1.0);
         gc.setEffect(null);
     }
 
-    private void drawMeteorHead(
-            GraphicsContext gc, Meteor meteor, double x, double y
-    ) {
+    private void drawMeteorHead(GraphicsContext gc, Meteor meteor, double x, double y) {
         double size = meteor.headSize;
-
         gc.setGlobalAlpha(meteor.opacity * 0.25);
         gc.setFill(Color.web("#a85aff"));
         gc.setEffect(new Glow(1.0));
-        gc.fillOval(x - size * 3.2, y - size * 3.2,
-                size * 6.4, size * 6.4);
+        gc.fillOval(x - size * 3.2, y - size * 3.2, size * 6.4, size * 6.4);
 
         gc.setGlobalAlpha(meteor.opacity * 0.55);
         gc.setFill(Color.web("#d5a5ff"));
         gc.setEffect(new Glow(1.0));
-        gc.fillOval(x - size * 1.8, y - size * 1.8,
-                size * 3.6, size * 3.6);
+        gc.fillOval(x - size * 1.8, y - size * 1.8, size * 3.6, size * 3.6);
 
         gc.setGlobalAlpha(meteor.opacity);
         gc.setFill(Color.WHITE);
         gc.setEffect(new Glow(0.8));
-        gc.fillOval(x - size * 0.65, y - size * 0.65,
-                size * 1.3, size * 1.3);
+        gc.fillOval(x - size * 0.65, y - size * 0.65, size * 1.3, size * 1.3);
 
         gc.setEffect(null);
         gc.setGlobalAlpha(1.0);
     }
 
-    private void updateAndDrawPetals(
-            GraphicsContext gc, double width, double height,
-            double delta, long now
-    ) {
+    private void updateAndDrawPetals(GraphicsContext gc, double width, double height, double delta, long now) {
         double time = now / 1_000_000_000.0;
-
         for (Petal petal : petals) {
             double wind = Math.sin(time * 0.8 + petal.phase) * petal.sway;
-
             petal.velocityY += 0.012 * delta;
             petal.x += (petal.velocityX + wind) * delta;
             petal.y += petal.velocityY * delta;
             petal.rotation += petal.rotationSpeed * delta;
 
-            double floatingX = Math.sin(
-                    time * 1.5 + petal.phase
-            ) * petal.sway * 0.15;
-
-            double drawX = petal.x * width + floatingX * width;
-            double drawY = petal.y * height;
-
-            drawPetal(gc, petal, drawX, drawY, time);
+            double floatingX = Math.sin(time * 1.5 + petal.phase) * petal.sway * 0.15;
+            drawPetal(gc, petal, petal.x * width + floatingX * width, petal.y * height, time);
 
             if (petal.y > 1.05 || petal.x < -0.1 || petal.x > 1.1) {
                 Petal replacement = createPetal();
-
                 petal.x = replacement.x;
                 petal.y = replacement.y;
                 petal.velocityX = replacement.velocityX;
@@ -3758,19 +3716,13 @@ public class Main extends Application {
                 petal.sway = replacement.sway;
             }
         }
-
         gc.setGlobalAlpha(1.0);
         gc.setEffect(null);
     }
 
-    private void drawPetal(
-            GraphicsContext gc, Petal petal,
-            double x, double y, double time
-    ) {
+    private void drawPetal(GraphicsContext gc, Petal petal, double x, double y, double time) {
         double size = petal.size;
-
-        double shimmer = 0.85 + 0.15 *
-                Math.sin(time * 2.0 + petal.phase);
+        double shimmer = 0.85 + 0.15 * Math.sin(time * 2.0 + petal.phase);
 
         gc.save();
         gc.translate(x, y);
@@ -3779,151 +3731,65 @@ public class Main extends Application {
         gc.setGlobalAlpha(petal.opacity * shimmer);
         gc.setFill(Color.web("#ff9ed2"));
         gc.setEffect(new Glow(0.65));
-
-        gc.fillOval(
-                -size * 0.55, -size * 0.95,
-                size * 1.1, size * 1.9
-        );
+        gc.fillOval(-size * 0.55, -size * 0.95, size * 1.1, size * 1.9);
 
         gc.setEffect(null);
         gc.setFill(Color.web("#ffb5d9"));
-
         gc.beginPath();
         gc.moveTo(0, -size);
-
-        gc.bezierCurveTo(
-                size * 0.75, -size * 0.85,
-                size * 0.9, size * 0.15,
-                0, size
-        );
-
-        gc.bezierCurveTo(
-                -size * 0.9, size * 0.15,
-                -size * 0.75, -size * 0.85,
-                0, -size
-        );
-
+        gc.bezierCurveTo(size * 0.75, -size * 0.85, size * 0.9, size * 0.15, 0, size);
+        gc.bezierCurveTo(-size * 0.9, size * 0.15, -size * 0.75, -size * 0.85, 0, -size);
         gc.closePath();
         gc.fill();
 
         gc.setGlobalAlpha(petal.opacity * 0.5);
         gc.setFill(Color.WHITE);
-        gc.fillOval(
-                -size * 0.09, -size * 0.45,
-                size * 0.18, size * 0.9
-        );
-
+        gc.fillOval(-size * 0.09, -size * 0.45, size * 0.18, size * 0.9);
         gc.restore();
     }
 
-    private void drawFloorLeds(
-            GraphicsContext gc, double width, double height, long now
-    ) {
+    private void drawFloorLeds(GraphicsContext gc, double width, double height, long now) {
         double horizon = height * 0.65;
         double centerX = width * 0.5;
         double time = now / 1_000_000_000.0;
 
         for (int i = 0; i < 8; i++) {
             double progress = (time * 0.10 + i * 0.13) % 1.0;
-
-            double y = horizon + (height - horizon) *
-                    Math.pow((i + 1) / 9.0, 2);
-
-            double x = progress * width;
-            drawLed(gc, x, y, 2.0);
+            double y = horizon + (height - horizon) * Math.pow((i + 1) / 9.0, 2);
+            drawLed(gc, progress * width, y, 2.0);
         }
 
         for (int i = -5; i <= 5; i++) {
             double bottomX = centerX + i * width * 0.11;
             double progress = (time * 0.13 + (i + 5) * 0.09) % 1.0;
-
             double x = centerX + (bottomX - centerX) * progress;
-            double y = horizon + (height - horizon) *
-                    progress * progress;
-
+            double y = horizon + (height - horizon) * progress * progress;
             drawLed(gc, x, y, 2.2);
         }
-
         gc.setGlobalAlpha(1.0);
     }
 
-    private void drawLed(
-            GraphicsContext gc, double x, double y, double size
-    ) {
+    private void drawLed(GraphicsContext gc, double x, double y, double size) {
         gc.setGlobalAlpha(0.18);
         gc.setFill(Color.web("#c45cff"));
-        gc.fillOval(
-                x - size * 2, y - size * 2,
-                size * 4, size * 4
-        );
-
+        gc.fillOval(x - size * 2, y - size * 2, size * 4, size * 4);
         gc.setGlobalAlpha(0.75);
         gc.setFill(Color.WHITE);
-        gc.fillOval(
-                x - size / 2, y - size / 2,
-                size, size
-        );
-
+        gc.fillOval(x - size / 2, y - size / 2, size, size);
         gc.setGlobalAlpha(1.0);
     }
 
     private Button nav(String name, String displayName) {
-        String path;
-
-        switch (name) {
-            case "PLAY":
-                path = "M7 3 L21 12 L7 21 Z";
-                break;
-
-            case "PROFILE":
-                path = "M3 5 Q3 3 5 3 H19 Q21 3 21 5 V19 " +
-                        "Q21 21 19 21 H5 Q3 21 3 19 Z " +
-                        "M7 8 H11 V16 H7 Z " +
-                        "M14 8 H18 V10 H14 Z " +
-                        "M14 12 H18 V14 H14 Z";
-                break;
-
-            case "MODS":
-                path = "M3 3 H10 V10 H3 Z " +
-                        "M14 3 H21 V10 H14 Z " +
-                        "M3 14 H10 V21 H3 Z " +
-                        "M14 14 H21 V21 H14 Z";
-                break;
-
-            case "SKINS":
-                path = "M12 2 A10 10 0 1 0 12 22 " +
-                        "A10 10 0 1 0 12 2 Z " +
-                        "M8 9 A1.3 1.3 0 1 0 8 11.6 " +
-                        "A1.3 1.3 0 1 0 8 9 Z " +
-                        "M16 9 A1.3 1.3 0 1 0 16 11.6 " +
-                        "A1.3 1.3 0 1 0 16 9 Z " +
-                        "M7 14 Q12 20 17 14 Q12 17 7 14 Z";
-                break;
-
-            case "COSMETICS":
-                path = "M12 2 L15 7 L21 8 L17 13 " +
-                        "L18 20 L12 17 L6 20 L7 13 " +
-                        "L3 8 L9 7 Z";
-                break;
-
-            case "LANGUAGES":
-                path = "M3 5 H21 V19 H3 Z " +
-                        "M7 9 H17 M7 12 H14 M7 15 H11";
-                break;
-
-            case "SETTINGS":
-                path = "M10 2 H14 L15 5 L18 6 L21 5 " +
-                        "L23 9 L21 12 L21 15 L23 18 " +
-                        "L21 22 L17 21 L14 23 H10 " +
-                        "L9 20 L6 19 L3 21 L1 17 " +
-                        "L3 14 L3 11 L1 8 L3 4 L7 5 Z " +
-                        "M12 8 A4 4 0 1 0 12 16 " +
-                        "A4 4 0 1 0 12 8 Z";
-                break;
-
-            default:
-                path = "M4 4 H20 V20 H4 Z";
-        }
+        String path = switch (name) {
+            case "PLAY" -> "M7 3 L21 12 L7 21 Z";
+            case "PROFILE" -> "M3 5 Q3 3 5 3 H19 Q21 3 21 5 V19 Q21 21 19 21 H5 Q3 21 3 19 Z M7 8 H11 V16 H7 Z M14 8 H18 V10 H14 Z M14 12 H18 V14 H14 Z";
+            case "MODS" -> "M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z";
+            case "SKINS" -> "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 Z M8 9 A1.3 1.3 0 1 0 8 11.6 A1.3 1.3 0 1 0 8 9 Z M16 9 A1.3 1.3 0 1 0 16 11.6 A1.3 1.3 0 1 0 16 9 Z M7 14 Q12 20 17 14 Q12 17 7 14 Z";
+            case "COSMETICS" -> "M12 2 L15 7 L21 8 L17 13 L18 20 L12 17 L6 20 L7 13 L3 8 L9 7 Z";
+            case "LANGUAGES" -> "M3 5 H21 V19 H3 Z M7 9 H17 M7 12 H14 M7 15 H11";
+            case "SETTINGS" -> "M10 2 H14 L15 5 L18 6 L21 5 L23 9 L21 12 L21 15 L23 18 L21 22 L17 21 L14 23 H10 L9 20 L6 19 L3 21 L1 17 L3 14 L3 11 L1 8 L3 4 L7 5 Z M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 Z";
+            default -> "M4 4 H20 V20 H4 Z";
+        };
 
         SVGPath icon = new SVGPath();
         icon.setContent(path);
@@ -3931,10 +3797,7 @@ public class Main extends Application {
         icon.setScaleX(0.85);
         icon.setScaleY(0.85);
 
-        TextFlow text = smallCaps(
-                displayName, 17, Color.web("#e8d7ff")
-        );
-
+        TextFlow text = smallCaps(displayName, 17, Color.web("#e8d7ff"));
         text.setTextAlignment(TextAlignment.CENTER);
 
         VBox graphic = new VBox(4, icon, text);
@@ -3945,11 +3808,9 @@ public class Main extends Application {
 
         Button button = new Button();
         button.setGraphic(graphic);
-
         button.setMinSize(108, 64);
         button.setPrefSize(108, 64);
         button.setMaxSize(108, 64);
-
         button.setPadding(Insets.EMPTY);
         button.setAlignment(Pos.CENTER);
 
@@ -3963,12 +3824,16 @@ public class Main extends Application {
                 skinsOverlay.setManaged(false);
                 modsOverlay.setVisible(false);
                 modsOverlay.setManaged(false);
+                profilesOverlay.setVisible(false);
+                profilesOverlay.setManaged(false);
+                createProfileOverlay.setVisible(false);
+                createProfileOverlay.setManaged(false);
                 handlePlayRequest();
             });
         }
 
         if (name.equals("PROFILE")) {
-            button.setOnAction(e -> openProfileManager());
+            button.setOnAction(e -> openProfilesOverlay());
         }
 
         if (name.equals("LANGUAGES")) {
