@@ -125,9 +125,7 @@ public class Main extends Application {
     private StackPane createProfileOverlay;
     private TextField newProfileNameField;
     private ComboBox<String> newProfileVersionBox;
-    private String newProfileSelectedLoader = "Vanilla";
-    private Button newProfileVanillaButton;
-    private Button newProfileFabricButton;
+    private ComboBox<String> newProfileLoaderBox;
     private Label newProfileErrorLabel;
     private Label newProfileVersionStatusLabel;
     private final List<String> allMinecraftVersions = new ArrayList<>(List.of(
@@ -574,6 +572,8 @@ public class Main extends Application {
      * direkt im Launcher-Fenster (kein separates Windows-Dialogfenster).
      */
     private void createCreateProfileOverlay() {
+        newProfileVersionBox = new ComboBox<String>();
+        newProfileLoaderBox = new ComboBox<String>();
         createProfileOverlay = new StackPane();
         createProfileOverlay.setAlignment(Pos.CENTER);
         createProfileOverlay.setStyle("-fx-background-color: rgba(10, 2, 22, 0.80);");
@@ -645,6 +645,55 @@ public class Main extends Application {
 
         // Minecraft-Version (lädt automatisch alle offiziellen Releases von Mojang + Fallback)
         VBox versionSection = new VBox(8);
+        // Installation / Loader
+        VBox loaderSection = new VBox(8);
+
+        Label loaderLabel = smallCapsLabel(
+                "INSTALLATION / LOADER",
+                13,
+                Color.web("#e8d7ff")
+        );
+
+        newProfileLoaderBox.setButtonCell(new ListCell<String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+
+                setText(empty || item == null
+                        ? "Bitte wähle einen Loader aus."
+                        : item);
+
+                setTextFill(empty || item == null
+                        ? Color.web("#bda5d5")
+                        : Color.WHITE);
+
+                setStyle(
+                        "-fx-background-color: #140526;" +
+                                "-fx-font-family: '" + uiFontFamily + "';" +
+                                "-fx-font-size: 15px;"
+                );
+            }
+        });
+
+        newProfileLoaderBox.setCellFactory(list -> new ListCell<String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+
+                setText(empty || item == null ? null : item);
+                setTextFill(Color.WHITE);
+
+                setStyle(
+                        "-fx-background-color: #1a0830;" +
+                                "-fx-padding: 8 12 8 12;"
+                );
+            }
+        });
+
+        loaderSection.getChildren().addAll(
+                loaderLabel,
+                newProfileLoaderBox
+        );
         HBox versionHeader = new HBox(10);
         versionHeader.setAlignment(Pos.CENTER_LEFT);
         Label versionLabel = smallCapsLabel("MINECRAFT-VERSION", 13, Color.web("#e8d7ff"));
@@ -652,26 +701,93 @@ public class Main extends Application {
         newProfileVersionStatusLabel = smallCapsLabel("ALLE RELEASES", 11, Color.web("#b996e8"));
         versionHeader.getChildren().addAll(versionLabel, newProfileVersionStatusLabel);
 
-        newProfileVersionBox = new ComboBox<>();
-        newProfileVersionBox.getItems().setAll(allMinecraftVersions);
-        newProfileVersionBox.setEditable(true);
-        newProfileVersionBox.setMaxWidth(Double.MAX_VALUE);
-        newProfileVersionBox.setPrefHeight(48);
-        newProfileVersionBox.setValue("1.21.10");
-        newProfileVersionBox.setVisibleRowCount(10);
-        newProfileVersionBox.setStyle(
-                "-fx-background-color: #140526; -fx-border-color: #8b45c9; -fx-border-width: 1.5px;" +
-                        "-fx-background-radius: 8px; -fx-border-radius: 8px;" +
-                        "-fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 15px;"
+        newProfileLoaderBox = new ComboBox<>();
+        newProfileLoaderBox.setPromptText("Bitte wähle einen Loader aus.");
+        newProfileLoaderBox.setValue(null);
+        newProfileLoaderBox.setEditable(false);
+
+        newProfileLoaderBox.getItems().setAll(
+                "Vanilla (ohne Mods)",
+                "Fabric (mit Mods)"
         );
-        newProfileVersionBox.getEditor().setStyle(
-                "-fx-background-color: transparent; -fx-text-fill: white; -fx-prompt-text-fill: #9b7cc2;" +
-                        "-fx-font-family: '" + uiFontFamily + "'; -fx-font-size: 15px; -fx-padding: 0 12 0 12;"
+
+        newProfileLoaderBox.setButtonCell(new ListCell<String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+
+                if (empty || item == null) {
+                    setText("Bitte wähle einen Loader aus.");
+                    setTextFill(Color.web("#bda5d5"));
+                } else {
+                    setText(item);
+                    setTextFill(Color.WHITE);
+                }
+
+                setStyle(
+                        "-fx-background-color: #140526;" +
+                                "-fx-font-family: '" + uiFontFamily + "';" +
+                                "-fx-font-size: 15px;"
+                );
+            }
+        });
+
+        newProfileLoaderBox.setEditable(false);
+        newProfileLoaderBox.setMaxWidth(Double.MAX_VALUE);
+        newProfileLoaderBox.setPrefHeight(48);
+        newProfileLoaderBox.setValue(null);
+
+        newProfileLoaderBox.setStyle(
+                "-fx-background-color: #140526;" +
+                        "-fx-border-color: #8b45c9;" +
+                        "-fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 8px;" +
+                        "-fx-border-radius: 8px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-font-size: 15px;"
         );
+
+        newProfileLoaderBox.setEditable(false);
+        newProfileLoaderBox.setMaxWidth(Double.MAX_VALUE);
+        newProfileLoaderBox.setPrefHeight(48);
+        newProfileLoaderBox.setValue(null);
+        newProfileLoaderBox.setVisibleRowCount(10);
+
+        newProfileLoaderBox.setStyle(
+                "-fx-background-color: #140526;" +
+                        "-fx-border-color: #8b45c9;" +
+                        "-fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 8px;" +
+                        "-fx-border-radius: 8px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-font-size: 15px;"
+        );
+
+        newProfileVersionBox.setButtonCell(new ListCell<String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+
+                if (empty || item == null) {
+                    setText("Bitte wähle eine Minecraft-Version aus.");
+                    setTextFill(Color.web("#bda5d5"));
+                } else {
+                    setText(item);
+                    setTextFill(Color.WHITE);
+                }
+
+                setStyle(
+                        "-fx-background-color: #140526;" +
+                                "-fx-font-family: '" + uiFontFamily + "';" +
+                                "-fx-font-size: 15px;"
+                );
+            }
+        });
         newProfileVersionBox.setCellFactory(list -> new ListCell<>() {
             {
                 setPrefHeight(38);
             }
+
             @Override
             protected void updateItem(String item, boolean empty) {
                 super.updateItem(item, empty);
@@ -689,30 +805,179 @@ public class Main extends Application {
         });
         versionSection.getChildren().addAll(versionHeader, newProfileVersionBox);
 
-        // Installation (Vanilla / Fabric) als moderne Karten-Buttons
-        VBox loaderSection = new VBox(8);
-        Label loaderLabel = smallCapsLabel("INSTALLATION / LOADER", 13, Color.web("#e8d7ff"));
+        newProfileVersionBox.setPromptText(
+                "Bitte wähle eine Minecraft-Version aus."
+        );
 
-        HBox loaderRow = new HBox(14);
-        loaderRow.setMaxWidth(Double.MAX_VALUE);
+        newProfileVersionBox.getItems().setAll(allMinecraftVersions);
+        newProfileVersionBox.setEditable(false);
+        newProfileVersionBox.setMaxWidth(Double.MAX_VALUE);
+        newProfileVersionBox.setPrefHeight(48);
+        newProfileVersionBox.setValue(null);
+        newProfileVersionBox.setVisibleRowCount(10);
 
-        newProfileVanillaButton = createLoaderChoiceButton("VANILLA", "OFFIZIELLES MINECRAFT OHNE MODS");
-        newProfileFabricButton = createLoaderChoiceButton("FABRIC", "LEICHTER MOD-LOADER FÜR MODS");
-        HBox.setHgrow(newProfileVanillaButton, Priority.ALWAYS);
-        HBox.setHgrow(newProfileFabricButton, Priority.ALWAYS);
+        newProfileVersionBox.setStyle(
+                "-fx-background-color: #140526;" +
+                        "-fx-border-color: #8b45c9;" +
+                        "-fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 8px;" +
+                        "-fx-border-radius: 8px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-font-size: 15px;"
+        );
 
-        newProfileVanillaButton.setOnAction(e -> {
-            newProfileSelectedLoader = "Vanilla";
-            updateLoaderChoiceStyles();
+        newProfileVersionBox.setButtonCell(new ListCell<String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+
+                if (empty || item == null) {
+                    setText("Bitte wähle eine Minecraft-Version aus.");
+                    setTextFill(Color.web("#bda5d5"));
+                } else {
+                    setText(item);
+                    setTextFill(Color.WHITE);
+                }
+
+                setStyle(
+                        "-fx-background-color: #140526;" +
+                                "-fx-font-family: '" + uiFontFamily + "';" +
+                                "-fx-font-size: 15px;"
+                );
+            }
         });
-        newProfileFabricButton.setOnAction(e -> {
-            newProfileSelectedLoader = "Fabric";
-            updateLoaderChoiceStyles();
+
+        newProfileLoaderBox = new ComboBox<>();
+
+        newProfileLoaderBox.setPromptText(
+                "Bitte wähle einen Loader aus."
+        );
+        newProfileLoaderBox.setValue(null);
+        newProfileLoaderBox.setMaxWidth(Double.MAX_VALUE);
+        newProfileLoaderBox.setPrefHeight(48);
+        newProfileLoaderBox.setMinHeight(48);
+        newProfileLoaderBox.setEditable(false);
+
+        newProfileLoaderBox.setStyle(
+                "-fx-background-color: #140526;" +
+                        "-fx-border-color: #8b45c9;" +
+                        "-fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 8px;" +
+                        "-fx-border-radius: 8px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-font-size: 15px;"
+        );
+
+        newProfileLoaderBox.setCellFactory(list -> {
+            list.setStyle(
+                    "-fx-background-color: #1a0830;" +
+                            "-fx-control-inner-background: #1a0830;"
+            );
+
+            return new ListCell<String>() {
+                @Override
+                protected void updateItem(String item, boolean empty) {
+                    super.updateItem(item, empty);
+
+                    setText(empty || item == null ? null : item);
+                    setTextFill(Color.WHITE);
+
+                    setStyle(
+                            "-fx-background-color: #1a0830;" +
+                                    "-fx-text-fill: white;" +
+                                    "-fx-padding: 8 12 8 12;" +
+                                    "-fx-font-size: 14px;"
+                    );
+                }
+            };
         });
 
-        loaderRow.getChildren().addAll(newProfileVanillaButton, newProfileFabricButton);
-        loaderSection.getChildren().addAll(loaderLabel, loaderRow);
-        updateLoaderChoiceStyles();
+        newProfileLoaderBox.setButtonCell(new ListCell<String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+
+                if (empty || item == null) {
+                    setText("Bitte wähle einen Loader aus.");
+                    setTextFill(Color.web("#bda5d5"));
+                } else {
+                    setText(item);
+                    setTextFill(Color.WHITE);
+                }
+
+                setStyle(
+                        "-fx-background-color: #140526;" +
+                                "-fx-font-family: '" + uiFontFamily + "';" +
+                                "-fx-font-size: 15px;"
+                );
+            }
+        });
+
+        newProfileLoaderBox.setPromptText("Bitte wähle einen Loader aus.");
+        newProfileLoaderBox.setValue(null);
+        newProfileLoaderBox.setMaxWidth(Double.MAX_VALUE);
+        newProfileLoaderBox.setPrefHeight(48);
+        newProfileLoaderBox.setMinHeight(48);
+        newProfileLoaderBox.setEditable(false);
+
+        newProfileLoaderBox.setStyle(
+                "-fx-background-color: #140526;" +
+                        "-fx-border-color: #8b45c9;" +
+                        "-fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 8px;" +
+                        "-fx-border-radius: 8px;" +
+                        "-fx-font-family: '" + uiFontFamily + "';" +
+                        "-fx-font-size: 15px;"
+        );
+
+        newProfileLoaderBox.setCellFactory(list -> {
+            list.setStyle(
+                    "-fx-background-color: #1a0830;" +
+                            "-fx-control-inner-background: #1a0830;" +
+                            "-fx-control-inner-background-alt: #1a0830;"
+            );
+
+            return new ListCell<String>() {
+                @Override
+                protected void updateItem(String item, boolean empty) {
+                    super.updateItem(item, empty);
+
+                    setText(empty || item == null ? null : item);
+                    setTextFill(Color.WHITE);
+
+                    setStyle(
+                            "-fx-background-color: #1a0830;" +
+                                    "-fx-text-fill: white;" +
+                                    "-fx-font-family: '" + uiFontFamily + "';" +
+                                    "-fx-font-size: 14px;" +
+                                    "-fx-padding: 8 12 8 12;"
+                    );
+                }
+            };
+        });
+
+        newProfileLoaderBox.setButtonCell(new ListCell<String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+
+                if (empty || item == null) {
+                    setText("Bitte wähle einen Loader aus.");
+                    setTextFill(Color.web("#bda5d5"));
+                } else {
+                    setText(item);
+                    setTextFill(Color.WHITE);
+                }
+
+                setStyle(
+                        "-fx-background-color: #140526;" +
+                                "-fx-text-fill: white;" +
+                                "-fx-font-family: '" + uiFontFamily + "';" +
+                                "-fx-font-size: 15px;" +
+                                "-fx-padding: 8 12 8 12;"
+                );
+            }
+        });
 
         // Fehlermeldung (falls Name leer oder doppelt)
         newProfileErrorLabel = smallCapsLabel("", 12, Color.web("#ff8fa3"));
@@ -785,24 +1050,43 @@ public class Main extends Application {
     }
 
     private void updateLoaderChoiceStyles() {
-        boolean isVanilla = "Vanilla".equalsIgnoreCase(newProfileSelectedLoader);
-        String selectedStyle =
-                "-fx-background-color: linear-gradient(to right, rgba(113, 50, 184, 0.92), rgba(162, 59, 208, 0.85));" +
-                        "-fx-border-color: #f0abfc; -fx-border-width: 2px;" +
-                        "-fx-background-radius: 10px; -fx-border-radius: 10px;" +
-                        "-fx-effect: dropshadow(gaussian, rgba(192, 132, 252, 0.45), 14, 0.25, 0, 0);" +
-                        "-fx-cursor: hand;";
-        String unselectedStyle =
-                "-fx-background-color: rgba(24, 9, 44, 0.95);" +
-                        "-fx-border-color: #5b3187; -fx-border-width: 1.5px;" +
-                        "-fx-background-radius: 10px; -fx-border-radius: 10px;" +
-                        "-fx-cursor: hand;";
-        if (newProfileVanillaButton != null) {
-            newProfileVanillaButton.setStyle(isVanilla ? selectedStyle : unselectedStyle);
+        if (newProfileLoaderBox == null) {
+            return;
         }
-        if (newProfileFabricButton != null) {
-            newProfileFabricButton.setStyle(isVanilla ? unselectedStyle : selectedStyle);
-        }
+
+
+        newProfileVersionBox = new ComboBox<>();
+
+        newProfileVersionBox.setButtonCell(new ListCell<String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+
+                if (empty || item == null) {
+                    setText("Bitte wähle eine Minecraft-Version aus.");
+                    setTextFill(Color.web("#bda5d5"));
+                } else {
+                    setText(item);
+                    setTextFill(Color.WHITE);
+                }
+            }
+        });
+        newProfileVersionBox.setPromptText("z. B. 1.21.10");
+        newProfileVersionBox.setValue(null);
+
+        newProfileVersionBox.setStyle(
+                "-fx-background-color: #140526;" +
+                        "-fx-border-color: #8b45c9;" +
+                        "-fx-border-width: 1.5px;" +
+                        "-fx-background-radius: 8px;" +
+                        "-fx-border-radius: 8px;" +
+                        "-fx-font-size: 15px;" +
+                        "-fx-text-fill: white;"
+        );
+
+        newProfileVersionBox.getEditor().setPromptText(
+                "z. B. 1.21.10"
+        );
     }
 
     private void loadAllMinecraftVersionsFromMojang() {
@@ -867,11 +1151,9 @@ public class Main extends Application {
     private void openCreateProfileOverlay(Runnable onCreated) {
         this.onProfileCreatedCallback = onCreated;
         newProfileNameField.setText("");
-        newProfileVersionBox.setValue(
-                allMinecraftVersions.isEmpty() ? "1.21.10" : allMinecraftVersions.get(0)
-        );
-        newProfileSelectedLoader = "Vanilla";
-        updateLoaderChoiceStyles();
+        newProfileVersionBox.setValue(null);
+        newProfileLoaderBox.setValue(null);
+        newProfileLoaderBox.setValue("Vanilla");
         newProfileErrorLabel.setVisible(false);
         newProfileErrorLabel.setManaged(false);
 
@@ -890,8 +1172,8 @@ public class Main extends Application {
 
     private void submitNewProfile() {
         String name = newProfileNameField.getText() == null ? "" : newProfileNameField.getText().trim();
-        String gameVersion = newProfileVersionBox.getEditor().getText() == null
-                ? "" : newProfileVersionBox.getEditor().getText().trim();
+        String gameVersion = newProfileVersionBox.getValue() == null
+                ? "" : newProfileVersionBox.getValue().trim();
 
         if (name.isBlank()) {
             showCreateProfileError("BITTE GIB EINEN PROFILNAMEN EIN.");
@@ -908,7 +1190,21 @@ public class Main extends Application {
             return;
         }
 
-        LauncherProfile created = new LauncherProfile(name, gameVersion, newProfileSelectedLoader);
+        String selectedLoader = newProfileLoaderBox.getValue();
+
+        if (selectedLoader == null) {
+            selectedLoader = "Vanilla";
+        } else if (selectedLoader.startsWith("Fabric")) {
+            selectedLoader = "Fabric";
+        } else {
+            selectedLoader = "Vanilla";
+        }
+
+        LauncherProfile created = new LauncherProfile(
+                name,
+                gameVersion,
+                selectedLoader
+        );
         launcherProfiles.add(created);
         selectedLauncherProfile = created;
         saveLauncherProfiles();
@@ -1083,6 +1379,7 @@ public class Main extends Application {
         actions.getChildren().addAll(selectButton, folderButton, deleteButton);
 
         card.getChildren().addAll(badge, info, actions);
+
         return card;
     }
 
